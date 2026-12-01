@@ -7,9 +7,12 @@ enum Palette {
     static let glacierHex: UInt32 = 0xA8C5FF
     /// Thinking and tool-call colour (hex RGB).
     static let amberHex: UInt32 = 0xFFC58A
+    /// Speaking colour (hex RGB).
+    static let sageHex: UInt32 = 0xB5DBA8
 
     static let glacier = Color(hex: glacierHex)
     static let amber = Color(hex: amberHex)
+    static let sage = Color(hex: sageHex)
     /// Background behind the harness.
     static let background = Color.black
 }

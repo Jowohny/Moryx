@@ -50,11 +50,13 @@ enum SphereTunables {
     /// How much the whole sphere grows with your voice.
     static let globalSwell: Double = 0.07
     /// Height of the waves while Moryx speaks.
-    static let speakWave: Double = 0.2
+    static let speakWave: Double = 0.1
     /// Number of waves from pole to pole while speaking.
     static let speakWaveLatFrequency: Double = 6
     /// How fast the speaking waves travel.
-    static let speakWaveSpeed: Double = 9
+    static let speakWaveSpeed: Double = 6
+    /// How much the whole sphere grows with Moryx's voice (replaces globalSwell while speaking).
+    static let speakGlobalSwell: Double = 0.035
     /// How fast the sphere reacts when sound gets louder (higher = more instant).
     static let levelAttackRate: Double = 40
     /// How fast the sphere settles when sound gets quieter.
@@ -132,7 +134,8 @@ struct SphereGeometry {
         typealias T = SphereTunables
         let ca = cos(rotation), sa = sin(rotation)
         let ct = cos(T.tiltRadians), st = sin(T.tiltRadians)
-        let globalScale = 1 + level * T.globalSwell + w.think * T.thinkPulseScale * (pulse * 2 - 1)
+        let swell = T.globalSwell * (1 - w.speak) + T.speakGlobalSwell * w.speak
+        let globalScale = 1 + level * swell + w.think * T.thinkPulseScale * (pulse * 2 - 1)
         let spread = T.entranceDelaySpread
 
         var out = [DotSample]()
