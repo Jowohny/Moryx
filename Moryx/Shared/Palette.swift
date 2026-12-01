@@ -1,0 +1,35 @@
+import SwiftUI
+
+// MARK: - Tunables
+/// Moryx's colours. Change a value here and every screen that uses it follows.
+enum Palette {
+    /// Resting, listening and speaking colour (hex RGB).
+    static let glacierHex: UInt32 = 0xA8C5FF
+    /// Thinking and tool-call colour (hex RGB).
+    static let amberHex: UInt32 = 0xFFC58A
+
+    static let glacier = Color(hex: glacierHex)
+    static let amber = Color(hex: amberHex)
+    /// Background behind the harness.
+    static let background = Color.black
+}
+
+// MARK: - Helpers
+
+extension Color {
+    /// `Color(hex: 0xA8C5FF)`
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255,
+            opacity: opacity
+        )
+    }
+}
+
+/// Linear RGB components (0...1) of a hex colour, for blending per frame.
+func rgbComponents(_ hex: UInt32) -> SIMD3<Double> {
+    SIMD3(Double((hex >> 16) & 0xFF), Double((hex >> 8) & 0xFF), Double(hex & 0xFF)) / 255
+}
