@@ -5,5 +5,8 @@
 	<!-- Unlocks 120 Hz ProMotion for the sphere (otherwise iPhone apps are capped at 60 fps). -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- Always dark, including the launch screen, so opening Moryx never flashes white. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 </dict>
 </plist>

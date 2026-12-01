@@ -7,6 +7,9 @@ import UIKit
 enum HarnessTimings {
     /// The island pops before the dots start pouring out.
     static let popDuration: Double = 0.18
+    /// After a launch from another app, wait this long once Moryx is on screen before starting,
+    /// so the entrance isn't hidden behind iOS's own app-opening animation.
+    static let launchSettleDelay: Double = 0.1
     /// Dots pouring out of the island into the sphere.
     static let entranceDuration: Double = 1.1
     /// Dots collapsing back into the island.
@@ -99,6 +102,13 @@ final class HarnessModel {
     }
     private var exitDuration: Double {
         reduceMotion ? HarnessTimings.reducedMotionFadeDuration : HarnessTimings.exitDuration
+    }
+
+    /// Called when the app becomes visible. If the Action button opened Moryx from another app, the
+    /// entrance clock started while iOS was still opening the app — restart it so it's actually seen.
+    func restartEntranceIfLaunching() {
+        guard phase == .entering, transitionStartProgress == 0 else { return }
+        phaseChangedAt = .now.addingTimeInterval(HarnessTimings.launchSettleDelay)
     }
 
     /// Called by the view when the entrance or exit animation has finished.

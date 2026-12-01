@@ -2,12 +2,20 @@ import SwiftUI
 
 // MARK: - Tunables
 private enum Tunables {
-    /// Opacity of the faint glow under the Dynamic Island while Moryx is resting.
-    static let restingGlowOpacity: Double = 0.18
-    /// Radius (pt) of the resting glow.
-    static let restingGlowRadius: CGFloat = 60
-    /// Distance (pt) from the top of the screen to the centre of the resting glow.
-    static let restingGlowYOffset: CGFloat = 70
+    // Swipe-up hint shown after Moryx closes
+    static let hintText = "Swipe up to go home"
+    static let hintOpacity: Double = 0.5
+    static let hintFontSize: CGFloat = 15
+    static let hintChevronSize: CGFloat = 22
+    /// Gap (pt) between the hint and the bottom of the safe area (just above the home bar).
+    static let hintBottomPadding: CGFloat = 16
+    /// Wait after the collapse before the hint fades in, and how long the fade takes.
+    static let hintFadeInDelay: Double = 0.3
+    static let hintFadeInDuration: Double = 0.4
+    /// How far (pt) the chevron drifts up, how long that takes, and the pause between nudges.
+    static let hintNudgeDistance: CGFloat = 6
+    static let hintNudgeDuration: Double = 0.5
+    static let hintNudgePause: Double = 2.5
     /// Hold this long (seconds) anywhere on screen to open the debug panel.
     static let debugLongPressDuration: Double = 0.6
 }
@@ -16,6 +24,7 @@ private enum Tunables {
 struct HarnessView: View {
     @State private var model = HarnessModel.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
 
     var body: some View {
@@ -23,8 +32,13 @@ struct HarnessView: View {
             Palette.background.ignoresSafeArea()
 
             if model.phase == .resting {
-                restingGlow
-                    .transition(.opacity)
+                swipeHint
+                    // Fades in after the collapse; disappears instantly when Moryx reopens.
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(
+                            .easeOut(duration: Tunables.hintFadeInDuration).delay(Tunables.hintFadeInDelay)),
+                        removal: .identity
+                    ))
             } else {
                 GeometryReader { proxy in
                     SphereView(
@@ -39,7 +53,7 @@ struct HarnessView: View {
                 .ignoresSafeArea()
             }
 
-            IslandPill(phase: model.phase, state: model.state)
+            IslandPill(phase: model.phase, state: model.state, entranceStart: model.phaseChangedAt)
         }
         .animation(.easeInOut(duration: 0.4), value: model.phase == .resting)
         // Finish the open/close once its animation has had time to play.
@@ -53,7 +67,10 @@ struct HarnessView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { model.snapToResting() }
             // A cold launch from the Action button can try the mic before iOS allows recording.
-            if phase == .active { MicrophoneEngine.shared.retryIfNeeded() }
+            if phase == .active {
+                model.restartEntranceIfLaunching()
+                MicrophoneEngine.shared.retryIfNeeded()
+            }
         }
         .contentShape(Rectangle())
         // Hidden debug panel for testing states and the microphone.
@@ -75,16 +92,23 @@ struct HarnessView: View {
         }
     }
 
-    private var restingGlow: some View {
-        GeometryReader { proxy in
-            RadialGradient(
-                colors: [Palette.glacier.opacity(Tunables.restingGlowOpacity), .clear],
-                center: UnitPoint(x: 0.5, y: Tunables.restingGlowYOffset / max(proxy.size.height, 1)),
-                startRadius: 0,
-                endRadius: Tunables.restingGlowRadius
-            )
+    private var swipeHint: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "chevron.compact.up")
+                .font(.system(size: Tunables.hintChevronSize, weight: .medium))
+                .keyframeAnimator(initialValue: CGFloat(0), repeating: !reduceMotion) { content, y in
+                    content.offset(y: y)
+                } keyframes: { _ in
+                    CubicKeyframe(-Tunables.hintNudgeDistance, duration: Tunables.hintNudgeDuration)
+                    CubicKeyframe(0, duration: Tunables.hintNudgeDuration)
+                    LinearKeyframe(0, duration: Tunables.hintNudgePause)
+                }
+            Text(Tunables.hintText)
+                .font(.system(size: Tunables.hintFontSize, weight: .medium))
         }
-        .ignoresSafeArea()
+        .foregroundStyle(.white.opacity(Tunables.hintOpacity))
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, Tunables.hintBottomPadding)
         .allowsHitTesting(false)
     }
 }

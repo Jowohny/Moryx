@@ -27,6 +27,8 @@ enum IslandTunables {
 struct IslandPill: View {
     let phase: HarnessPhase
     let state: HarnessState
+    /// Changes whenever an entrance (re)starts, so the pop plays when Moryx is actually visible.
+    let entranceStart: Date
 
     @State private var popTrigger = 0
 
@@ -63,8 +65,8 @@ struct IslandPill: View {
         }
         .animation(.spring(response: IslandTunables.stretchResponse,
                            dampingFraction: IslandTunables.stretchDampingFraction), value: showsTool)
-        .onChange(of: phase) { old, new in
-            if old == .resting && new == .entering { popTrigger += 1 }
+        .onChange(of: entranceStart) {
+            if phase == .entering { popTrigger += 1 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, IslandTunables.islandTopOffset)
