@@ -1,0 +1,13 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+.swiftpm/
+*.gguf
+*.safetensors
+models/
+graphify-out/cache/
+.superpowers/
+.playwright-mcp/
+docs/
