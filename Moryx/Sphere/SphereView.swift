@@ -57,7 +57,7 @@ final class SphereAnimator {
     }
 }
 
-/// The dot sphere, drawn every display frame (up to 120 Hz).
+/// The dot sphere, drawn on every display refresh (120 Hz on ProMotion).
 struct SphereView: View {
     let model: HarnessModel
     /// Where the dots pour from (centre of the Dynamic Island), in this view's coordinates.
@@ -66,15 +66,17 @@ struct SphereView: View {
     let levelSource: () -> Double
 
     @State private var animator = SphereAnimator()
+    @State private var clock = FrameClock()
     @State private var geometry = SphereGeometry()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation) { timeline in
-            Canvas { context, size in
-                draw(in: &context, size: size, now: timeline.date)
-            }
+        let now = clock.now // read here so every display-link tick redraws the canvas
+        Canvas { context, size in
+            draw(in: &context, size: size, now: now)
         }
+        .onAppear { clock.start() }
+        .onDisappear { clock.stop() }
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
