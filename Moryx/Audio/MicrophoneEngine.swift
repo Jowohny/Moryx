@@ -82,6 +82,12 @@ final class MicrophoneEngine {
         Task { await start() }
     }
 
+    /// Asks for microphone access without starting the engine (setup screen).
+    func requestPermission() async {
+        let granted = await AVAudioApplication.requestRecordPermission()
+        permission = granted ? .granted : .denied
+    }
+
     private func start() async {
         if permission != .granted {
             let granted = await AVAudioApplication.requestRecordPermission()

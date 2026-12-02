@@ -12,12 +12,14 @@ private enum Tunables {
 struct DebugPanel: View {
     @Bindable var model: HarnessModel
     let mic: MicrophoneEngine
+    @AppStorage(SetupView.completedKey) private var hasCompletedSetup = true
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Button(model.phase == .resting ? "Open Moryx" : "Close Moryx") { model.toggle() }
+                    Button("Open setup") { hasCompletedSetup = false }
                 }
 
                 Section("State") {

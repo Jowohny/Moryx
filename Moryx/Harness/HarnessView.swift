@@ -26,6 +26,7 @@ struct HarnessView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
+    @AppStorage(SetupView.completedKey) private var hasCompletedSetup = false
 
     var body: some View {
         ZStack {
@@ -77,6 +78,9 @@ struct HarnessView: View {
         .onLongPressGesture(minimumDuration: Tunables.debugLongPressDuration) { showDebug = true }
         .sheet(isPresented: $showDebug) {
             DebugPanel(model: model, mic: MicrophoneEngine.shared)
+        }
+        .fullScreenCover(isPresented: .constant(!hasCompletedSetup)) {
+            SetupView { hasCompletedSetup = true }
         }
         .statusBarHidden(model.phase != .resting)
         .persistentSystemOverlays(model.phase == .resting ? .automatic : .hidden)
