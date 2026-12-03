@@ -11,6 +11,17 @@ enum SphereTunables {
     static let sphereCenterYFraction: CGFloat = 0.43
     /// Sphere radius as a fraction of screen width.
     static let sphereRadiusWidthFraction: CGFloat = 0.30
+    /// When cards are showing, the sphere moves up to this height fraction…
+    static let compactCenterYFraction: CGFloat = 0.17
+    /// …and shrinks to this scale.
+    static let compactScale: CGFloat = 0.6
+
+    /// Sphere centre and radius for a layout blend (0 = normal, 1 = compact, cards showing).
+    static func layout(in size: CGSize, compact: CGFloat) -> (center: CGPoint, radius: CGFloat) {
+        let y = sphereCenterYFraction + (compactCenterYFraction - sphereCenterYFraction) * compact
+        let scale = 1 + (compactScale - 1) * compact
+        return (CGPoint(x: size.width / 2, y: size.height * y), size.width * sphereRadiusWidthFraction * scale)
+    }
     /// Perspective camera distance (in sphere radii). Smaller = stronger perspective.
     static let cameraDistance: Double = 3
     /// Fixed forward tilt of the sphere (radians).

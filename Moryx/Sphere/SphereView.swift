@@ -20,7 +20,10 @@ final class SphereAnimator {
     private var fpsFrames = 0
     private var fpsWindow: Double = 0
 
-    func step(now: Date, target: HarnessState, rawLevel: Double, reduceMotion: Bool) {
+    /// 0 = normal layout, 1 = compact (moved up and shrunk for cards). Eased per frame.
+    private(set) var compact: Double = 0
+
+    func step(now: Date, target: HarnessState, rawLevel: Double, reduceMotion: Bool, compactTarget: Bool) {
         typealias T = SphereTunables
         let dt = min(lastFrame.map { now.timeIntervalSince($0) } ?? 0, 0.05)
         lastFrame = now
@@ -39,6 +42,7 @@ final class SphereAnimator {
         weights.listen += ((target == .listening ? 1 : 0) - weights.listen) * blend
         weights.think += ((thinking ? 1 : 0) - weights.think) * blend
         weights.speak += ((target == .speaking ? 1 : 0) - weights.speak) * blend
+        compact += ((compactTarget ? 1 : 0) - compact) * blend
 
         // Fast attack, slow release, so the sphere jumps with your voice and settles gently.
         let input = thinking ? rawLevel * T.thinkingLevelDamping : rawLevel
@@ -84,10 +88,10 @@ struct SphereView: View {
 
     private func draw(in context: inout GraphicsContext, size: CGSize, now: Date) {
         typealias T = SphereTunables
-        animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion)
+        animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion,
+                      compactTarget: !model.cards.isEmpty)
 
-        let center = CGPoint(x: size.width / 2, y: size.height * T.sphereCenterYFraction)
-        let radius = size.width * T.sphereRadiusWidthFraction
+        let (center, radius) = T.layout(in: size, compact: animator.compact)
         let rgb = animator.rgb
         let color = Color(.sRGB, red: rgb.x, green: rgb.y, blue: rgb.z)
         let progress = model.entranceProgress(at: now)

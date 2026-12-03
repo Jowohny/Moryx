@@ -57,6 +57,8 @@ final class HarnessModel {
     var showFPS = false
     /// Moryx's current tool plan, shown under the sphere. Empty = nothing running.
     var toolSteps: [ToolStep] = []
+    /// Result cards shown under the tool steps. Non-empty = sphere moves up and shrinks.
+    var cards: [ResultCard] = []
 
     /// Action button: open when resting, close when open or opening.
     func toggle() {
@@ -125,6 +127,7 @@ final class HarnessModel {
     /// Immediately close without animation (app backgrounded, audio interrupted).
     func snapToResting() {
         toolSteps = []
+        cards = []
         guard phase != .resting else { return }
         setPhase(.resting)
     }
@@ -138,7 +141,11 @@ final class HarnessModel {
         // The microphone runs only while the harness is opening or open.
         switch newPhase {
         case .entering: MicrophoneEngine.shared.requestStart()
-        case .exiting, .resting: MicrophoneEngine.shared.stop()
+        case .exiting: MicrophoneEngine.shared.stop()
+        case .resting:
+            MicrophoneEngine.shared.stop()
+            toolSteps = []
+            cards = []
         case .active: break
         }
     }

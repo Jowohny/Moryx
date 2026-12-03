@@ -122,37 +122,55 @@ struct DebugPanel: View {
     }
 }
 
-// MARK: - Sample tool plan (until the real agent drives toolSteps)
+// MARK: - Sample tool plan (until the real agent drives toolSteps and cards)
 
 extension HarnessModel {
-    /// Plays a fake 4-step plan: one step is skipped mid-way; optionally the third step fails.
+    /// Plays a fake plan: "Finding contacts" is dropped mid-way (plan change); each other step adds
+    /// its result card when it finishes. `failing` makes "Drafting email" fail.
     func runSamplePlan(failing: Bool) {
         if phase == .resting { toggle() }
+        let plan: [(String, ResultCard.Content?)] = [
+            ("Checking calendar", .calendar(.init(dayLabel: "Today", headline: "2 events left", events: [
+                .init(title: "Design review", detail: "2:00 – 2:45 PM · Room B"),
+                .init(title: "Dinner with Sam", detail: "7:30 PM · Ramen Nagi"),
+            ]))),
+            ("Finding contacts", nil),
+            ("Checking weather", .weather(.init(location: "San Jose", temperature: 68, condition: "Partly cloudy",
+                high: 72, low: 54, hourly: [.init(time: "3 PM", temperature: 70), .init(time: "4 PM", temperature: 69),
+                .init(time: "5 PM", temperature: 67), .init(time: "6 PM", temperature: 64), .init(time: "7 PM", temperature: 61)]))),
+            ("Drafting email", .emailDraft(.init(subject: "Running late", recipient: "Sam Lee",
+                body: "Hey Sam — my review is running over, so I'll be about 15 minutes late to dinner. Order the gyoza without me."))),
+            ("Reading groceries", .list(.init(title: "Groceries", items: [
+                .init(text: "Eggs", done: true), .init(text: "Oat milk"), .init(text: "Spinach"), .init(text: "Coffee beans"),
+            ]))),
+        ]
         Task {
             try? await Task.sleep(for: .seconds(phase == .entering ? 1.4 : 0.2))
+            cards = []
             state = .tool
-            toolSteps = ["Finding contacts", "Checking calendar", "Drafting email", "Sending email"]
-                .map { ToolStep(summary: $0) }
-            for step in 0..<4 {
-                guard toolSteps.indices.contains(step) else { break }
-                if step == 1 { // the plan changes: this tool isn't needed after all
+            toolSteps = plan.map { ToolStep(summary: $0.0) }
+            var results = Dictionary(uniqueKeysWithValues: zip(toolSteps.map(\.id), plan.map(\.1)))
+            var index = 0
+            while index < toolSteps.count {
+                if toolSteps[index].summary == "Finding contacts" { // the plan changes: not needed after all
                     try? await Task.sleep(for: .seconds(0.6))
-                    toolSteps.remove(at: 1)
+                    results[toolSteps[index].id] = nil
+                    toolSteps.remove(at: index)
+                    continue
                 }
-                guard toolSteps.indices.contains(step) else { break }
-                toolSteps[step].status = .running
-                try? await Task.sleep(for: .seconds(1.6))
-                guard toolSteps.indices.contains(step) else { return } // cleared (Moryx closed)
-                if failing && step == 1 {
-                    toolSteps[step].status = .failed
-                    toolSteps.removeSubrange((step + 1)...)
+                toolSteps[index].status = .running
+                try? await Task.sleep(for: .seconds(1.4))
+                guard toolSteps.indices.contains(index) else { return } // cleared (Moryx closed)
+                if failing && toolSteps[index].summary == "Drafting email" {
+                    toolSteps[index].status = .failed
+                    toolSteps.removeSubrange((index + 1)...)
                     break
                 }
-                toolSteps[step].status = .done
+                toolSteps[index].status = .done
+                if let content = results[toolSteps[index].id] ?? nil { cards.append(ResultCard(content: content)) }
                 try? await Task.sleep(for: .seconds(0.35))
+                index += 1
             }
-            try? await Task.sleep(for: .seconds(0.8))
-            toolSteps = []
             state = .speaking
         }
     }

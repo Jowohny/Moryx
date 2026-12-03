@@ -50,16 +50,25 @@ struct HarnessView: View {
                         ),
                         levelSource: currentLevel
                     )
+                    let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1)
+                    let stepsTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere
                     if model.phase == .active && !model.toolSteps.isEmpty {
                         ToolCarousel(steps: model.toolSteps)
                             .frame(width: proxy.size.width)
-                            .offset(y: proxy.size.height * SphereTunables.sphereCenterYFraction
-                                    + proxy.size.width * SphereTunables.sphereRadiusWidthFraction
-                                    + ToolCarouselTunables.gapBelowSphere)
+                            .offset(y: stepsTop)
                             .transition(.opacity)
+                    }
+                    if model.phase == .active && !model.cards.isEmpty {
+                        CardCarousel(cards: model.cards, width: proxy.size.width)
+                            .offset(y: stepsTop + ToolCarouselTunables.rowHeight
+                                    * CGFloat(ToolCarouselTunables.pastRows + 1 + ToolCarouselTunables.upcomingRows)
+                                    + CardCarouselTunables.gapBelowSteps)
+                            .transition(.opacity.combined(with: .offset(y: 24)))
                     }
                 }
                 .animation(.easeOut(duration: 0.25), value: model.toolSteps.isEmpty)
+                // Same pace as the sphere's own per-frame layout blend.
+                .animation(.smooth(duration: 0.6), value: model.cards.isEmpty)
                 .ignoresSafeArea()
             }
 
