@@ -35,6 +35,9 @@ enum RecordState: Equatable {
 
 /// Everything the real-time audio thread touches, behind one lock.
 /// The tap calls `process`; the main actor polls `snapshot` and drives recording.
+/// A copied mic buffer handed from the audio thread to the transcriber (owned by one side at a time).
+nonisolated struct PCMChunk: @unchecked Sendable { let buffer: AVAudioPCMBuffer }
+
 nonisolated final class TapProcessor: @unchecked Sendable {
     private struct State {
         var dbfs: Double = -160
@@ -48,10 +51,19 @@ nonisolated final class TapProcessor: @unchecked Sendable {
     let level: LevelBox
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
+    /// Where mic audio goes for speech-to-text (nil = nobody listening).
+    private let feed = OSAllocatedUnfairLock<AsyncStream<PCMChunk>.Continuation?>(initialState: nil)
+
     init(level: LevelBox) { self.level = level }
+
+    func setFeed(_ continuation: AsyncStream<PCMChunk>.Continuation?) {
+        feed.withLock { old in old?.finish(); old = continuation }
+    }
 
     /// Called on the audio thread for every buffer.
     func process(_ buffer: AVAudioPCMBuffer) {
+        // ponytail: copies (allocates) on the audio thread; move to a preallocated ring buffer if it glitches.
+        if let continuation = feed.withLock({ $0 }), let copy = Self.copy(buffer) { continuation.yield(PCMChunk(buffer: copy)) }
         let db = MicrophoneEngine.dbfs(of: buffer)
         level.write(MicrophoneEngine.normalized(db: db))
         let dt = Double(buffer.frameLength) / max(buffer.format.sampleRate, 1)
@@ -73,6 +85,18 @@ nonisolated final class TapProcessor: @unchecked Sendable {
                 Self.append(buffer, to: rec)
             }
         }
+    }
+
+    /// The tap reuses its buffer, so the transcriber gets its own copy.
+    private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+        out.frameLength = buffer.frameLength
+        let channels = Int(buffer.format.channelCount), frames = Int(buffer.frameLength)
+        guard let src = buffer.floatChannelData, let dst = out.floatChannelData else { return nil }
+        for c in 0..<(buffer.format.isInterleaved ? 1 : channels) {
+            dst[c].update(from: src[c], count: frames * (buffer.format.isInterleaved ? channels : 1))
+        }
+        return out
     }
 
     func snapshot() -> (dbfs: Double, peakDB: Double, noiseFloorDB: Double, recordProgress: Double?) {

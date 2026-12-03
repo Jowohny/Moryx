@@ -59,6 +59,8 @@ final class HarnessModel {
     var toolSteps: [ToolStep] = []
     /// Result cards shown under the tool steps. Non-empty = sphere moves up and shrinks.
     var cards: [ResultCard] = []
+    /// Live caption under the sphere (your words, or Moryx's reply). nil = nothing to show.
+    var caption: Caption?
 
     /// Action button: open when resting, close when open or opening.
     func toggle() {
@@ -128,6 +130,7 @@ final class HarnessModel {
     func snapToResting() {
         toolSteps = []
         cards = []
+        caption = nil
         guard phase != .resting else { return }
         setPhase(.resting)
     }
@@ -146,6 +149,7 @@ final class HarnessModel {
             MicrophoneEngine.shared.stop()
             toolSteps = []
             cards = []
+            caption = nil
         case .active: break
         }
     }

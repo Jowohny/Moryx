@@ -119,6 +119,7 @@ final class MicrophoneEngine {
             lastError = nil
             refreshRoute()
             startPolling()
+            LiveTranscriber.shared.start(feed: processor)
         } catch {
             lastError = error.localizedDescription
             teardown()
@@ -150,6 +151,8 @@ final class MicrophoneEngine {
     private func teardown(deactivateSession: Bool = true) {
         pollTask?.cancel()
         pollTask = nil
+        processor.setFeed(nil)
+        LiveTranscriber.shared.stop()
         if player.engine != nil { player.stop() }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

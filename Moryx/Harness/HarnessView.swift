@@ -51,7 +51,16 @@ struct HarnessView: View {
                         levelSource: currentLevel
                     )
                     let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1)
-                    let stepsTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere
+                    let captionTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere
+                    let captionLines = model.cards.isEmpty ? CaptionTunables.maxLines : CaptionTunables.compactMaxLines
+                    let stepsTop = captionTop + (model.caption == nil ? 0
+                        : CGFloat(captionLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps)
+                    if model.phase == .active, let caption = model.caption {
+                        CaptionView(caption: caption, state: model.state, compact: !model.cards.isEmpty)
+                            .frame(width: proxy.size.width)
+                            .offset(y: captionTop)
+                            .transition(.opacity)
+                    }
                     if model.phase == .active && !model.toolSteps.isEmpty {
                         ToolCarousel(steps: model.toolSteps)
                             .frame(width: proxy.size.width)
@@ -67,6 +76,7 @@ struct HarnessView: View {
                     }
                 }
                 .animation(.easeOut(duration: 0.25), value: model.toolSteps.isEmpty)
+                .animation(.easeOut(duration: 0.25), value: model.caption == nil)
                 // Same pace as the sphere's own per-frame layout blend.
                 .animation(.smooth(duration: 0.6), value: model.cards.isEmpty)
                 .ignoresSafeArea()
