@@ -61,6 +61,11 @@ struct HarnessView: View {
                             .offset(y: captionTop)
                             .transition(.opacity)
                     }
+                    if model.phase == .active && model.caption == nil && model.toolSteps.isEmpty {
+                        StatusLine(mic: MicrophoneEngine.shared, transcriber: LiveTranscriber.shared)
+                            .frame(width: proxy.size.width)
+                            .offset(y: captionTop)
+                    }
                     if model.phase == .active && !model.toolSteps.isEmpty {
                         ToolCarousel(steps: model.toolSteps)
                             .frame(width: proxy.size.width)

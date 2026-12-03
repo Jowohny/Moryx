@@ -1,5 +1,6 @@
 import AVFAudio
 import Speech
+import Observation
 
 // MARK: - Tunables
 nonisolated enum TranscriberTunables {
@@ -10,17 +11,22 @@ nonisolated enum TranscriberTunables {
 /// On-device speech-to-text (SpeechAnalyzer). Runs while the mic runs and writes what you say
 /// into `HarnessModel.caption`.
 @MainActor
+@Observable
 final class LiveTranscriber {
     static let shared = LiveTranscriber()
 
-    private var analyzer: SpeechAnalyzer?
-    private var tasks: [Task<Void, Never>] = []
-    private var finalized = ""
+    /// True when on-device speech recognition couldn't start (no model for the language, download failed…).
+    private(set) var isUnavailable = false
+
+    @ObservationIgnored private var analyzer: SpeechAnalyzer?
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var finalized = ""
 
     /// Starts transcribing buffers the mic tap sends through `feed`.
     func start(feed: TapProcessor) {
         stop()
         finalized = ""
+        isUnavailable = false
         let (buffers, bufferInput) = AsyncStream<PCMChunk>.makeStream(bufferingPolicy: .bufferingNewest(64))
         feed.setFeed(bufferInput)
 
@@ -35,9 +41,11 @@ final class LiveTranscriber {
                 if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                     try await install.downloadAndInstall()
                 }
-                guard !Task.isCancelled,
-                      let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
-                else { return }
+                guard !Task.isCancelled else { return }
+                guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+                    isUnavailable = true
+                    return
+                }
 
                 let analyzer = SpeechAnalyzer(modules: [transcriber])
                 self.analyzer = analyzer
@@ -55,6 +63,7 @@ final class LiveTranscriber {
                     }
                 }
             } catch {
+                if !Task.isCancelled { isUnavailable = true }
                 print("Transcriber:", error)
             }
         })

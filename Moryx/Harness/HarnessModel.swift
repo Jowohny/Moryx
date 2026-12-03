@@ -67,8 +67,12 @@ final class HarnessModel {
         let progress = entranceProgress(at: .now)
         switch phase {
         case .resting, .exiting:
-            if phase == .resting { state = .listening }
-            setPhase(.entering, startProgress: progress)
+            let fresh = phase == .resting || progress < IslandTunables.freshOpenThreshold
+            if fresh {
+                state = .listening
+                toolSteps = []; cards = []; caption = nil
+            }
+            setPhase(.entering, startProgress: fresh ? 0 : progress)
         case .entering, .active:
             setPhase(.exiting, startProgress: progress)
         }

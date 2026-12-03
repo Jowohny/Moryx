@@ -55,7 +55,7 @@ final class SphereAnimator {
         rotationSpeed += (targetSpeed - rotationSpeed) * blend
         rotation += dt * rotationSpeed
 
-        pulse = 0.5 + 0.5 * sin(t * T.thinkPulseRate)
+        pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(t * T.thinkPulseRate)
         let rest = rgbComponents(Palette.glacierHex)
         let think = rgbComponents(Palette.amberHex), speak = rgbComponents(Palette.sageHex)
         rgb = rest + (think - rest) * weights.think + (speak - rest) * weights.speak

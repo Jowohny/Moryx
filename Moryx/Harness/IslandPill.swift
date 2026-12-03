@@ -10,6 +10,8 @@ enum IslandTunables {
     static let islandTopOffset: CGFloat = 11
     /// How much the island grows when the Action button is pressed.
     static let popScale: CGFloat = 1.2
+    /// Reopening while a close is this close to done (exit progress left) counts as a fresh open, with the pop.
+    static let freshOpenThreshold: Double = 0.1
 }
 
 /// A black capsule drawn over the hardware Dynamic Island that pops when Moryx opens.
@@ -20,6 +22,7 @@ struct IslandPill: View {
     let entranceStart: Date
 
     @State private var popTrigger = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Capsule()
@@ -32,7 +35,7 @@ struct IslandPill: View {
                 SpringKeyframe(1, duration: 0.35, spring: .bouncy)
             }
             .onChange(of: entranceStart) {
-                if phase == .entering { popTrigger += 1 }
+                if phase == .entering && !reduceMotion { popTrigger += 1 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, IslandTunables.islandTopOffset)
