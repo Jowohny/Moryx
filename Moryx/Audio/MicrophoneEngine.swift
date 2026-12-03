@@ -57,7 +57,7 @@ final class MicrophoneEngine {
             MainActor.assumeIsolated {
                 let mic = MicrophoneEngine.shared
                 guard mic.isRunning, !mic.isRestarting else { return }
-                HarnessModel.shared.snapToResting()
+                HarnessModel.shared.suspend()
             }
         }
         // Headphones plugged in or removed: rebuild the engine for the new microphone.

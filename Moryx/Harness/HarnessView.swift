@@ -26,6 +26,7 @@ struct HarnessView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
+    @State private var showHint = false
     @AppStorage(SetupView.completedKey) private var hasCompletedSetup = false
 
     var body: some View {
@@ -33,13 +34,11 @@ struct HarnessView: View {
             Palette.background.ignoresSafeArea()
 
             if model.phase == .resting {
-                swipeHint
-                    // Fades in after the collapse; disappears instantly when Moryx reopens.
-                    .transition(.asymmetric(
-                        insertion: .opacity.animation(
-                            .easeOut(duration: Tunables.hintFadeInDuration).delay(Tunables.hintFadeInDelay)),
-                        removal: .identity
-                    ))
+                if showHint {
+                    swipeHint
+                        // Fades in once Moryx is confirmed off; disappears instantly when it reopens.
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                }
             } else {
                 GeometryReader { proxy in
                     SphereView(
@@ -99,12 +98,31 @@ struct HarnessView: View {
         }
         // Leaving the app closes Moryx instantly so the mic never runs in the background.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.snapToResting() }
+            if phase == .background { model.suspend() }
             // A cold launch from the Action button can try the mic before iOS allows recording.
             if phase == .active {
+                model.didEnterForeground()
+                model.resumeIfOn()
                 model.restartEntranceIfLaunching()
                 MicrophoneEngine.shared.retryIfNeeded()
             }
+        }
+        // Cold launch: Moryx comes back on if it was left on.
+        .onAppear {
+            model.didEnterForeground()
+            model.resumeIfOn()
+        }
+        // The hint shows only once Moryx is confirmed off: closed, not left on, and not just
+        // arrived (an Action-button press may still be on its way).
+        .task(id: model.phase == .resting && !model.isOn && scenePhase == .active) {
+            guard model.phase == .resting, !model.isOn, scenePhase == .active else {
+                showHint = false
+                return
+            }
+            let settle = HarnessTimings.foregroundSettle - Date.now.timeIntervalSince(model.lastForegroundAt)
+            try? await Task.sleep(for: .seconds(max(Tunables.hintFadeInDelay, settle)))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: Tunables.hintFadeInDuration)) { showHint = true }
         }
         .contentShape(Rectangle())
         // Hidden debug panel for testing states and the microphone.

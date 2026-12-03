@@ -10,6 +10,9 @@ enum HarnessTimings {
     /// After a launch from another app, wait this long once Moryx is on screen before starting,
     /// so the entrance isn't hidden behind iOS's own app-opening animation.
     static let launchSettleDelay: Double = 0.1
+    /// After the app comes forward, an Action-button press within this window opens (never closes) Moryx,
+    /// and the swipe-up hint waits this long so it can't flash before Moryx resumes.
+    static let foregroundSettle: Double = 1.2
     /// Dots pouring out of the island into the sphere.
     static let entranceDuration: Double = 1.1
     /// Dots collapsing back into the island.
@@ -63,10 +66,49 @@ final class HarnessModel {
     var caption: Caption?
 
     /// Action button: open when resting, close when open or opening.
+    /// Moryx stays on across app switches and relaunches until the Action button turns it off.
+    var isOn = UserDefaults.standard.bool(forKey: "moryx.isOn") {
+        didSet { UserDefaults.standard.set(isOn, forKey: "moryx.isOn") }
+    }
+
+    /// When the app last came to the foreground (or launched).
+    @ObservationIgnored private(set) var lastForegroundAt = Date.distantPast
+
+    func didEnterForeground() { lastForegroundAt = .now }
+
+    /// Action button: from outside the app it always opens Moryx (never closes it); inside the app it toggles.
+    /// A press that arrives just after the app came forward counts as "from outside": iOS may have
+    /// already resumed Moryx by then, and toggling would close it mid-entrance.
+    func actionButtonPressed() {
+        let fromOutside = UIApplication.shared.applicationState != .active
+            || Date.now.timeIntervalSince(lastForegroundAt) < HarnessTimings.foregroundSettle
+        guard fromOutside else { return toggle() }
+        isOn = true
+        switch phase {
+        case .resting: resumeIfOn()
+        case .exiting: toggle()
+        case .entering, .active: break
+        }
+    }
+
+    /// Back in the foreground (or launched): replay the entrance if Moryx was left on.
+    func resumeIfOn() {
+        guard isOn, phase == .resting else { return }
+        state = .listening
+        setPhase(.entering)
+    }
+
+    /// Leaving the app or a system audio interruption: stop the mic now, keep Moryx on for when you return.
+    func suspend() {
+        guard phase != .resting else { return }
+        setPhase(.resting)
+    }
+
     func toggle() {
         let progress = entranceProgress(at: .now)
         switch phase {
         case .resting, .exiting:
+            isOn = true
             let fresh = phase == .resting || progress < IslandTunables.freshOpenThreshold
             if fresh {
                 state = .listening
@@ -74,6 +116,7 @@ final class HarnessModel {
             }
             setPhase(.entering, startProgress: fresh ? 0 : progress)
         case .entering, .active:
+            isOn = false
             setPhase(.exiting, startProgress: progress)
         }
     }
@@ -125,18 +168,11 @@ final class HarnessModel {
     func finishTransition() {
         switch phase {
         case .entering: setPhase(.active)
-        case .exiting: setPhase(.resting)
+        case .exiting:
+            setPhase(.resting)
+            toolSteps = []; cards = []; caption = nil
         default: break
         }
-    }
-
-    /// Immediately close without animation (app backgrounded, audio interrupted).
-    func snapToResting() {
-        toolSteps = []
-        cards = []
-        caption = nil
-        guard phase != .resting else { return }
-        setPhase(.resting)
     }
 
     private func setPhase(_ newPhase: HarnessPhase, startProgress: Double = 0) {
@@ -149,11 +185,7 @@ final class HarnessModel {
         switch newPhase {
         case .entering: MicrophoneEngine.shared.requestStart()
         case .exiting: MicrophoneEngine.shared.stop()
-        case .resting:
-            MicrophoneEngine.shared.stop()
-            toolSteps = []
-            cards = []
-            caption = nil
+        case .resting: MicrophoneEngine.shared.stop()
         case .active: break
         }
     }

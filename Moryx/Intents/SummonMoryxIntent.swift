@@ -1,6 +1,6 @@
 import AppIntents
 
-/// Bound to the Action button: opens Moryx and plays the entrance; pressed again, closes it.
+/// Bound to the Action button: from outside the app it opens Moryx; inside the app it toggles it on/off.
 /// Assign it in Settings › Action Button › Shortcut › Moryx › Summon Moryx.
 struct SummonMoryxIntent: AppIntent {
     static let title: LocalizedStringResource = "Summon Moryx"
@@ -9,7 +9,7 @@ struct SummonMoryxIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        HarnessModel.shared.toggle()
+        HarnessModel.shared.actionButtonPressed()
         return .result()
     }
 }

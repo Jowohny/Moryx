@@ -6,7 +6,7 @@ enum StatusLineTunables {
     static let fontSize: CGFloat = 15
     static let textOpacity: Double = 0.6
     /// Seconds of silence (no words heard) before the "I'm listening" hint shows.
-    static let idleHintDelay: Double = 6
+    static let idleHintDelay: Double = 5
     static let idleHint = "Go ahead, I'm listening."
     static let buttonTopPadding: CGFloat = 10
 }
