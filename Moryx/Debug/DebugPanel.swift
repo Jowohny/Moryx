@@ -20,6 +20,8 @@ struct DebugPanel: View {
                 Section {
                     Button(model.phase == .resting ? "Open Moryx" : "Close Moryx") { model.toggle() }
                     Button("Open setup") { hasCompletedSetup = false }
+                    Button("Run sample plan") { model.runSamplePlan(failing: false) }
+                    Button("Run failing plan") { model.runSamplePlan(failing: true) }
                 }
 
                 Section("State") {
@@ -117,5 +119,41 @@ struct DebugPanel: View {
 
     private func db(_ value: Double) -> String {
         value <= -159 ? "—" : String(format: "%.1f dBFS", value)
+    }
+}
+
+// MARK: - Sample tool plan (until the real agent drives toolSteps)
+
+extension HarnessModel {
+    /// Plays a fake 4-step plan: one step is skipped mid-way; optionally the third step fails.
+    func runSamplePlan(failing: Bool) {
+        if phase == .resting { toggle() }
+        Task {
+            try? await Task.sleep(for: .seconds(phase == .entering ? 1.4 : 0.2))
+            state = .tool
+            toolSteps = ["Finding contacts", "Checking calendar", "Drafting email", "Sending email"]
+                .map { ToolStep(summary: $0) }
+            for step in 0..<4 {
+                guard toolSteps.indices.contains(step) else { break }
+                if step == 1 { // the plan changes: this tool isn't needed after all
+                    try? await Task.sleep(for: .seconds(0.6))
+                    toolSteps.remove(at: 1)
+                }
+                guard toolSteps.indices.contains(step) else { break }
+                toolSteps[step].status = .running
+                try? await Task.sleep(for: .seconds(1.6))
+                guard toolSteps.indices.contains(step) else { return } // cleared (Moryx closed)
+                if failing && step == 1 {
+                    toolSteps[step].status = .failed
+                    toolSteps.removeSubrange((step + 1)...)
+                    break
+                }
+                toolSteps[step].status = .done
+                try? await Task.sleep(for: .seconds(0.35))
+            }
+            try? await Task.sleep(for: .seconds(0.8))
+            toolSteps = []
+            state = .speaking
+        }
     }
 }

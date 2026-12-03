@@ -50,11 +50,20 @@ struct HarnessView: View {
                         ),
                         levelSource: currentLevel
                     )
+                    if model.phase == .active && !model.toolSteps.isEmpty {
+                        ToolCarousel(steps: model.toolSteps)
+                            .frame(width: proxy.size.width)
+                            .offset(y: proxy.size.height * SphereTunables.sphereCenterYFraction
+                                    + proxy.size.width * SphereTunables.sphereRadiusWidthFraction
+                                    + ToolCarouselTunables.gapBelowSphere)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.easeOut(duration: 0.25), value: model.toolSteps.isEmpty)
                 .ignoresSafeArea()
             }
 
-            IslandPill(phase: model.phase, state: model.state, entranceStart: model.phaseChangedAt)
+            IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
         }
         .animation(.easeInOut(duration: 0.4), value: model.phase == .resting)
         // Finish the open/close once its animation has had time to play.

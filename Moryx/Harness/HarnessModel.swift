@@ -55,6 +55,8 @@ final class HarnessModel {
     var levelSource: LevelSourceKind = .microphone
     /// Frame-rate overlay (debug panel).
     var showFPS = false
+    /// Moryx's current tool plan, shown under the sphere. Empty = nothing running.
+    var toolSteps: [ToolStep] = []
 
     /// Action button: open when resting, close when open or opening.
     func toggle() {
@@ -122,6 +124,7 @@ final class HarnessModel {
 
     /// Immediately close without animation (app backgrounded, audio interrupted).
     func snapToResting() {
+        toolSteps = []
         guard phase != .resting else { return }
         setPhase(.resting)
     }
