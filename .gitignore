@@ -11,3 +11,10 @@ graphify-out/cache/
 .superpowers/
 .playwright-mcp/
 docs/
+
+# Generated model files and built vendor frameworks (tools/)
+Models/
+Vendor/
+*.aimodel
+.venv/
+__pycache__/
