@@ -16,6 +16,9 @@ struct DebugPanel: View {
     @State private var system2Status = ""
     @State private var system2Reply = ""
     @State private var system2Busy = false
+    @State private var d1Status = ""
+    @State private var d1Detail = ""
+    @State private var d1Busy = false
 
     var body: some View {
         NavigationStack {
@@ -28,9 +31,18 @@ struct DebugPanel: View {
                 }
 
                 Section("Models") {
-                    row("System 2 (8B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
+                    row("System 1 (D1-OMNI-600M)", ModelStore.d1.allSatisfy(ModelStore.isReady) ? "Ready" : "Missing")
+                    row("System 2 (LFM2.5-8B-A1B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
                     row("Download", downloadStatus)
                     Button("Delete downloaded models", role: .destructive) { ModelDownloader.shared.deleteAll() }
+                }
+
+                Section("System 1 (d1, Neural Engine)") {
+                    Button("Run checks") { checkD1() }
+                        .disabled(d1Busy)
+                    if d1Busy { ProgressView() }
+                    if !d1Status.isEmpty { Text(d1Status).font(.footnote.monospacedDigit()) }
+                    if !d1Detail.isEmpty { Text(d1Detail).font(.footnote) }
                 }
 
                 Section("System 2 (8B, GPU)") {
@@ -127,6 +139,24 @@ struct DebugPanel: View {
                     .disabled(mic.recordState != .ready || !mic.isRunning)
             }
             .buttonStyle(.borderless)
+        }
+    }
+
+    private func checkD1() {
+        d1Busy = true
+        d1Detail = ""
+        d1Status = "Loading (first time: about a minute)…"
+        Task {
+            do {
+                let r = try await D1Checks.run()
+                d1Status = String(format: "%@ · confident wrong %d · unsure %d · same %d/%d · drift %.3f · %.0f ms",
+                                  r.passed ? "PASS" : "FAIL", r.confidentWrong, r.unsure, r.sameTop, r.total,
+                                  r.maxDrift, r.medianMs)
+                d1Detail = r.failures.map { "Differs: \($0)" }.joined(separator: "\n")
+            } catch {
+                d1Status = "Failed: \(error.localizedDescription)"
+            }
+            d1Busy = false
         }
     }
 

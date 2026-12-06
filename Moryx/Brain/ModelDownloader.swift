@@ -19,7 +19,7 @@ private nonisolated enum Tunables {
     static let restartDelay: Double = 0.5
 }
 
-/// Downloads Moryx's brain (the System 2 model) in a background URLSession.
+/// Downloads Moryx's brain (System 2 and d1, System 1) in a background URLSession.
 /// Survives the app being killed, resumes after network loss, and a file only appears where the
 /// loader looks once its size and SHA-256 match.
 @MainActor
@@ -326,6 +326,8 @@ private nonisolated final class DownloadDelegate: NSObject, URLSessionDownloadDe
         // The temp file is deleted when this returns, so move it now.
         try? FileManager.default.removeItem(at: file.partialURL)
         do {
+            try FileManager.default.createDirectory(at: file.partialURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: location, to: file.partialURL)
         } catch {
             MainActor.assumeIsolated { ModelDownloader.shared.failed(id: id, error: error) }
