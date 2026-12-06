@@ -1,0 +1,8 @@
+module MoryxLlama {
+    header "moryx_llama.h"
+    link "c++"
+    link framework "Metal"
+    link framework "Accelerate"
+    link framework "Foundation"
+    export *
+}
