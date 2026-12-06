@@ -19,7 +19,7 @@ private nonisolated enum Tunables {
     static let restartDelay: Double = 0.5
 }
 
-/// Downloads Moryx's brain (the System 2 model and its drafter) in a background URLSession.
+/// Downloads Moryx's brain (the System 2 model) in a background URLSession.
 /// Survives the app being killed, resumes after network loss, and a file only appears where the
 /// loader looks once its size and SHA-256 match.
 @MainActor
@@ -126,6 +126,7 @@ final class ModelDownloader {
     /// At launch (and when iOS relaunches the app for the session): reconnect to downloads still running.
     func reattach() {
         removeOrphanedTempFiles()
+        ModelStore.removeUnknownFiles()
         let session = ensureSession()
         session.getAllTasks { tasks in
             let progress = tasks.compactMap { task in task.taskDescription.map { ($0, task.countOfBytesReceived) } }

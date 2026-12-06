@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds llama.cpp (tag b13024) for iOS arm64 with Metal (embedded shader source, so no Metal toolchain),
-# plus common/ (DSpark's speculative driver) and Moryx's C shim, into Vendor/MoryxLlama.xcframework.
+# plus common/ (tokenizing, sampling, setup) and Moryx's C shim, into Vendor/MoryxLlama.xcframework.
 set -euo pipefail
 TAG="b13024"
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -13,6 +13,9 @@ struct DebugPanel: View {
     @Bindable var model: HarnessModel
     let mic: MicrophoneEngine
     @AppStorage(SetupView.completedKey) private var hasCompletedSetup = true
+    @State private var system2Status = ""
+    @State private var system2Reply = ""
+    @State private var system2Busy = false
 
     var body: some View {
         NavigationStack {
@@ -26,9 +29,16 @@ struct DebugPanel: View {
 
                 Section("Models") {
                     row("System 2 (8B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
-                    row("Drafter", ModelStore.isReady(ModelStore.drafter) ? "Ready" : "Missing")
                     row("Download", downloadStatus)
                     Button("Delete downloaded models", role: .destructive) { ModelDownloader.shared.deleteAll() }
+                }
+
+                Section("System 2 (8B, GPU)") {
+                    Button("Say hi") { sayHiSystem2() }
+                        .disabled(system2Busy)
+                    if system2Busy { ProgressView() }
+                    if !system2Status.isEmpty { Text(system2Status).font(.footnote.monospacedDigit()) }
+                    if !system2Reply.isEmpty { Text(system2Reply).font(.footnote) }
                 }
 
                 Section("State") {
@@ -117,6 +127,29 @@ struct DebugPanel: View {
                     .disabled(mic.recordState != .ready || !mic.isRunning)
             }
             .buttonStyle(.borderless)
+        }
+    }
+
+    private func sayHiSystem2() {
+        system2Busy = true
+        system2Reply = ""
+        system2Status = "Loading…"
+        let engine = System2Engine.shared
+        Task {
+            do {
+                try await engine.load()
+                system2Status = "Generating…"
+                for try await delta in engine.generate(system: "", user: "Say hi in one short sentence.",
+                                                       maxTokens: System2Engine.maxResponseTokens) {
+                    system2Reply += delta
+                }
+                if let s = engine.lastStats {
+                    system2Status = String(format: "%.0f tok/s · TTFT %.0f ms", s.tokensPerSecond, s.ttftMs)
+                }
+            } catch {
+                system2Status = "Failed: \(error.localizedDescription)"
+            }
+            system2Busy = false
         }
     }
 

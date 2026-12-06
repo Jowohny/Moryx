@@ -22,11 +22,8 @@ nonisolated enum ModelStore {
     static let system2 = ModelFile(
         id: "system2", repo: "LiquidAI/LFM2.5-8B-A1B-GGUF", filename: "LFM2.5-8B-A1B-Q4_K_M.gguf",
         bytes: 5_155_564_768, sha256: "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0")
-    static let drafter = ModelFile(
-        id: "drafter", repo: "LiquidAI/LFM2.5-8B-A1B-DSpark-GGUF", filename: "LFM2.5-8B-A1B-DSpark-Q8_0.gguf",
-        bytes: 356_491_104, sha256: "78c6edb3ec97d54fa2e6ec1ba44c394db0a1ae62fcd854d2193389c1295e0a6d")
 
-    static var downloadable: [ModelFile] { [system2, drafter] }
+    static var downloadable: [ModelFile] { [system2] }
     static var totalBytes: Int64 { downloadable.reduce(0) { $0 + $1.bytes } }
 
     static var directory: URL {
@@ -47,6 +44,15 @@ nonisolated enum ModelStore {
     }
 
     static var allReady: Bool { downloadable.allSatisfy(isReady) }
+
+    /// Removes files in the models folder that no current model owns (models Moryx no longer uses).
+    static func removeUnknownFiles() {
+        let known = Set(downloadable.flatMap { [$0.localURL, $0.partialURL, $0.resumeURL].map(\.lastPathComponent) })
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where !known.contains(name) {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
 
     static func deleteAll() {
         try? FileManager.default.removeItem(at: directory)

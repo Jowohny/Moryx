@@ -7,8 +7,6 @@ nonisolated struct LlamaStats: Sendable {
     let generatedTokens: Int
     let ttftMs: Double
     let tokensPerSecond: Double
-    /// Share of drafted tokens the target accepted; nil when the DSpark drafter wasn't used.
-    let draftAcceptRate: Double?
 }
 
 nonisolated enum LlamaError: LocalizedError {
@@ -27,11 +25,10 @@ nonisolated enum LlamaError: LocalizedError {
     }
 }
 
-/// One GGUF model (plus an optional DSpark drafter) running in llama.cpp on the GPU.
+/// One GGUF model running in llama.cpp on the GPU.
 /// Every C call runs on the engine's own serial queue, so long generations never block Swift's thread pool.
 nonisolated final class LlamaEngine: @unchecked Sendable {
     let target: ModelFile
-    let draft: ModelFile?
     let contextLength: Int
 
     private let queue: DispatchQueue
@@ -40,15 +37,13 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
     private var cancelRequested = false // guarded by `lock`
     private var stats: LlamaStats? // guarded by `lock`
 
-    init(target: ModelFile, draft: ModelFile? = nil, contextLength: Int) {
+    init(target: ModelFile, contextLength: Int) {
         self.target = target
-        self.draft = draft
         self.contextLength = contextLength
         queue = DispatchQueue(label: "moryx.llama.\(target.id)", qos: .userInitiated)
     }
 
     var isLoaded: Bool { queue.sync { engine != nil } }
-    var hasDraft: Bool { queue.sync { engine.map { mx_has_draft($0) } ?? false } }
     var lastStats: LlamaStats? { lock.withLock { stats } }
 
     /// Asks a running load or generation to stop as soon as it can.
@@ -58,7 +53,6 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
     /// Loads the model (memory-mapped) onto the GPU. `progress` gets 0...1. A pending `cancel()` aborts it.
     func load(progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
         guard ModelStore.isReady(target) else { throw LlamaError.missingModel(target.filename) }
-        let draftPath = draft.flatMap { ModelStore.isReady($0) ? $0.localURL.path : nil }
         lock.withLock { cancelRequested = false }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
@@ -66,7 +60,7 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
                 let box = Unmanaged.passRetained(LoadBox(progress: progress, cancelled: { [self] in isCancelled }))
                 defer { box.release() }
                 var err = [CChar](repeating: 0, count: 512)
-                let loaded = mx_load(target.localURL.path, draftPath, Int32(contextLength), { value, user in
+                let loaded = mx_load(target.localURL.path, Int32(contextLength), { value, user in
                     let box = Unmanaged<LoadBox>.fromOpaque(user!).takeUnretainedValue()
                     box.progress(Double(value))
                     return !box.cancelled()
@@ -91,7 +85,7 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
     }
 
     /// Streams a greedy reply as text deltas.
-    func generate(system: String, user: String, maxTokens: Int, useDraft: Bool) -> AsyncThrowingStream<String, Error> {
+    func generate(system: String, user: String, maxTokens: Int) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             lock.withLock { cancelRequested = false }
             continuation.onTermination = { [weak self] _ in self?.cancel() }
@@ -101,7 +95,7 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
                                                           cancelled: { [self] in isCancelled }))
                 defer { box.release() }
                 var out = mx_stats()
-                let code = mx_generate(engine, system, user, Int32(maxTokens), useDraft, { piece, user in
+                let code = mx_generate(engine, system, user, Int32(maxTokens), { piece, user in
                     let box = Unmanaged<TokenBox>.fromOpaque(user!).takeUnretainedValue()
                     box.append(piece!)
                     return !box.cancelled()
@@ -110,8 +104,7 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
                 let decodeMs = out.total_ms - out.ttft_ms
                 let result = LlamaStats(
                     promptTokens: Int(out.n_prompt), generatedTokens: Int(out.n_gen), ttftMs: out.ttft_ms,
-                    tokensPerSecond: decodeMs > 0 ? Double(max(out.n_gen - 1, 0)) / (decodeMs / 1000) : 0,
-                    draftAcceptRate: out.draft_n > 0 ? Double(out.draft_accepted) / Double(out.draft_n) : nil)
+                    tokensPerSecond: decodeMs > 0 ? Double(max(out.n_gen - 1, 0)) / (decodeMs / 1000) : 0)
                 lock.withLock { stats = result }
                 if code == 0 { continuation.finish() } else { continuation.finish(throwing: LlamaError.generateFailed(code)) }
             }

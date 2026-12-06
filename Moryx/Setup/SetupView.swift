@@ -13,7 +13,7 @@ private enum Tunables {
     static let contentIndent: CGFloat = 34
     static let iconSize: CGFloat = 52
     static let doneCornerRadius: CGFloat = 16
-    static let downloadSizeText = "5.5 GB"
+    static let downloadSizeText = "5.2 GB"
     static let progressBarHeight: CGFloat = 4
 }
 

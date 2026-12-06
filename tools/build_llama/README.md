@@ -10,6 +10,5 @@ tools/build_llama/build.sh
   into `tools/build_llama/.work/venv`.
 - Metal shaders are embedded as source and compiled at runtime (`GGML_METAL_EMBED_LIBRARY`), so the Metal
   toolchain isn't needed.
-- It includes llama.cpp's `common/` library, which has the DSpark speculative driver, plus `shim/`: Moryx's C API
-  (`moryx_llama.h`: `mx_load`, `mx_generate`, `mx_free`), whose decode loops are ported from
-  `examples/speculative-simple`.
+- It includes llama.cpp's `common/` library (tokenizing, sampling, setup) plus `shim/`: Moryx's C API
+  (`moryx_llama.h`: `mx_load`, `mx_generate`, `mx_free`), a greedy decode loop.
