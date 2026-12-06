@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Tunables
 private enum Tunables {
     static let title = "Set up Moryx"
-    static let subtitle = "Two quick steps and you can summon it from anywhere."
+    static let subtitle = "Three quick steps and you can summon it from anywhere."
     static let cardCornerRadius: CGFloat = 22
     static let cardPadding: CGFloat = 16
     static let cardBackground = Color(hex: 0x121318)
@@ -13,14 +13,17 @@ private enum Tunables {
     static let contentIndent: CGFloat = 34
     static let iconSize: CGFloat = 52
     static let doneCornerRadius: CGFloat = 16
+    static let downloadSizeText = "5.5 GB"
+    static let progressBarHeight: CGFloat = 4
 }
 
-/// First-launch setup: microphone access, then how to summon Moryx. Reopen it from the debug panel.
+/// First-launch setup: microphone access, how to summon Moryx, then downloading its brain. Reopen it from the debug panel.
 struct SetupView: View {
     static let completedKey = "hasCompletedSetup"
     let onDone: () -> Void
 
     @State private var mic = MicrophoneEngine.shared
+    @State private var downloader = ModelDownloader.shared
     @Environment(\.openURL) private var openURL
     /// Which "how to open" sections are expanded; the recommended one starts open.
     @State private var expanded: Set<String> = ["Action button"]
@@ -59,6 +62,10 @@ struct SetupView: View {
                     method("Siri", steps: ["Say **\"Summon Moryx\"**"])
                 }
 
+                card(step: 3, title: "Download Moryx's brain", trailing: downloadTrailing) {
+                    downloadBody
+                }
+
                 Button(action: onDone) {
                     Text("Done")
                         .font(.headline)
@@ -77,6 +84,53 @@ struct SetupView: View {
     }
 
     // MARK: Pieces
+
+    @ViewBuilder
+    private var downloadTrailing: some View {
+        switch downloader.state {
+        case .done:
+            Text("Done ✓").font(.subheadline).foregroundStyle(Palette.glacier)
+        case .downloading, .verifying:
+            Button("Pause") { downloader.pause() }.font(.subheadline)
+        case .idle where downloader.fraction > 0, .failed:
+            Button("Resume") { downloader.start() }.font(.subheadline.weight(.semibold))
+        case .idle, .needsSpace:
+            Button("Download") { downloader.start() }.font(.subheadline.weight(.semibold))
+        }
+    }
+
+    @ViewBuilder
+    private var downloadBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(Tunables.downloadSizeText). Moryx thinks on your phone, so it needs this once.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if downloader.state != .done, downloader.fraction > 0 || downloader.isActive {
+                ProgressView(value: downloader.fraction)
+                    .tint(Palette.glacier)
+                    .frame(height: Tunables.progressBarHeight)
+                Text(downloader.state == .verifying ? "Checking the download…"
+                     : "\(Int(downloader.fraction * 100))%")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            switch downloader.state {
+            case .needsSpace(let bytes):
+                Text("Free up \(String(format: "%.1f", Double(bytes) / 1e9)) GB to download Moryx's brain.")
+                    .font(.subheadline).foregroundStyle(.orange)
+            case .failed(let message):
+                Text(message).font(.subheadline).foregroundStyle(.orange)
+            default:
+                EmptyView()
+            }
+            if !downloader.isOnline, downloader.isActive || downloader.state != .done && downloader.fraction > 0 {
+                Text("Waiting for a connection… the download picks up when you're back online.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if downloader.isOnCellular, downloader.state != .done {
+                Text("You're on cellular — this uses \(Tunables.downloadSizeText) of data.")
+                    .font(.subheadline).foregroundStyle(.orange)
+            }
+        }
+    }
 
     @ViewBuilder
     private var micTrailing: some View {

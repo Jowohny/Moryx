@@ -24,6 +24,13 @@ struct DebugPanel: View {
                     Button("Run failing plan") { model.runSamplePlan(failing: true) }
                 }
 
+                Section("Models") {
+                    row("System 2 (8B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
+                    row("Drafter", ModelStore.isReady(ModelStore.drafter) ? "Ready" : "Missing")
+                    row("Download", downloadStatus)
+                    Button("Delete downloaded models", role: .destructive) { ModelDownloader.shared.deleteAll() }
+                }
+
                 Section("State") {
                     Picker("State", selection: $model.state) {
                         ForEach(HarnessState.allCases) { Text($0.title).tag($0) }
@@ -110,6 +117,17 @@ struct DebugPanel: View {
                     .disabled(mic.recordState != .ready || !mic.isRunning)
             }
             .buttonStyle(.borderless)
+        }
+    }
+
+    private var downloadStatus: String {
+        switch ModelDownloader.shared.state {
+        case .idle: "Idle"
+        case .needsSpace(let bytes): "Needs \(bytes / 1_000_000) MB more space"
+        case .downloading(let fraction): "\(Int(fraction * 100))%"
+        case .verifying: "Verifying"
+        case .failed(let message): message
+        case .done: "Done"
         }
     }
 
