@@ -2,6 +2,10 @@ import CryptoKit
 import Foundation
 import Network
 import Observation
+import UIKit
+import os
+
+nonisolated private let log = Logger(subsystem: "com.johnyvu.moryx", category: "download")
 
 // MARK: - Tunables
 private nonisolated enum Tunables {
@@ -44,6 +48,7 @@ final class ModelDownloader {
     @ObservationIgnored private var received: [String: Int64] = [:]
     @ObservationIgnored private var pausing = false
     @ObservationIgnored private var restartPending = false
+    @ObservationIgnored private var verifying: Set<String> = []
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private let delegate = DownloadDelegate()
 
@@ -120,6 +125,7 @@ final class ModelDownloader {
 
     /// At launch (and when iOS relaunches the app for the session): reconnect to downloads still running.
     func reattach() {
+        removeOrphanedTempFiles()
         let session = ensureSession()
         session.getAllTasks { tasks in
             let progress = tasks.compactMap { task in task.taskDescription.map { ($0, task.countOfBytesReceived) } }
@@ -129,7 +135,40 @@ final class ModelDownloader {
                 shared.updateFraction()
                 if ModelStore.allReady { shared.state = .done }
                 else if !progress.isEmpty { shared.state = .downloading(fraction: shared.fraction) }
+                shared.verifyLeftoverPartials(running: Set(progress.map(\.0)))
             }
+        }
+    }
+
+    /// A download that finished but whose check never completed (the app was closed mid-check):
+    /// check it now instead of downloading it again.
+    private func verifyLeftoverPartials(running: Set<String>) {
+        for file in ModelStore.downloadable where !ModelStore.isReady(file) {
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.partialURL.path)[.size] as? Int64) ?? nil
+            log.info("leftover \(file.id): partial \(size ?? -1) running \(running.contains(file.id))")
+            if size == file.bytes {
+                if running.contains(file.id) {
+                    // A fresh copy started downloading after the crash; the finished one wins.
+                    session?.getAllTasks { tasks in tasks.filter { $0.taskDescription == file.id }.forEach { $0.cancel() } }
+                    try? FileManager.default.removeItem(at: file.resumeURL)
+                }
+                received[file.id] = file.bytes
+                updateFraction()
+                finished(id: file.id)
+            } else if size != nil, !running.contains(file.id) {
+                log.info("removing short partial \(file.id)")
+                try? FileManager.default.removeItem(at: file.partialURL)
+            }
+        }
+    }
+
+    /// Finished downloads that iOS handed over while the app was dying are left in tmp/ (gigabytes each).
+    /// Delivered files are always moved out right away, so any left at launch are orphans.
+    private func removeOrphanedTempFiles() {
+        let tmp = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? []
+        for name in names where name.hasPrefix("CFNetworkDownload_") && name.hasSuffix(".tmp") {
+            try? FileManager.default.removeItem(at: tmp.appending(path: name))
         }
     }
 
@@ -152,9 +191,20 @@ final class ModelDownloader {
 
     fileprivate func finished(id: String) {
         guard let file = ModelStore.downloadable.first(where: { $0.id == id }) else { return }
+        log.info("finished \(id), verifying")
+        guard !verifying.contains(id) else { return }
+        verifying.insert(id)
         state = .verifying
+        // Checking 5 GB takes a while; ask iOS for time in case the app is in the background.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Verify \(id)")
         Task.detached(priority: .utility) {
-            let ok = (try? Self.sha256(of: file.partialURL)) == file.sha256
+            let hash = try? Self.sha256(of: file.partialURL)
+            let ok = hash == file.sha256
+            log.info("verify \(file.id): \(ok ? "ok" : "MISMATCH \(hash ?? "read failed")")")
+            await MainActor.run {
+                ModelDownloader.shared.verifying.remove(file.id)
+                UIApplication.shared.endBackgroundTask(background)
+            }
             if ok {
                 try? FileManager.default.removeItem(at: file.localURL)
                 try? FileManager.default.moveItem(at: file.partialURL, to: file.localURL)
@@ -178,6 +228,7 @@ final class ModelDownloader {
 
     fileprivate func failed(id: String, error: Error) {
         let info = (error as NSError).userInfo
+        log.info("error \(id): \(error.localizedDescription) reason \(String(describing: info[NSURLErrorBackgroundTaskCancelledReasonKey]))")
         // Keep resume data from every failure, cancellations included (swiping the app away cancels the
         // download but still hands over resume data when the session reconnects).
         if let file = ModelStore.downloadable.first(where: { $0.id == id }),
@@ -246,8 +297,15 @@ final class ModelDownloader {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: Tunables.hashChunkBytes), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        while true {
+            // Each chunk is freed right away; without the pool, iOS keeps every chunk until the
+            // whole 5 GB file is read and kills the app for memory.
+            let more = try autoreleasepool {
+                guard let chunk = try handle.read(upToCount: Tunables.hashChunkBytes), !chunk.isEmpty else { return false }
+                hasher.update(data: chunk)
+                return true
+            }
+            if !more { break }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
