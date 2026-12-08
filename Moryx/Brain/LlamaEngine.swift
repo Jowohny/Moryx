@@ -5,6 +5,8 @@ import MoryxLlama
 nonisolated struct LlamaStats: Sendable {
     let promptTokens: Int
     let generatedTokens: Int
+    /// Of `generatedTokens`, how many were reasoning inside <think>…</think>.
+    let thinkTokens: Int
     let ttftMs: Double
     let tokensPerSecond: Double
 }
@@ -84,18 +86,23 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
         }
     }
 
-    /// Streams a greedy reply as text deltas.
-    func generate(system: String, user: String, maxTokens: Int) -> AsyncThrowingStream<String, Error> {
+    /// Streams a greedy reply as text deltas. `thinkBudget` caps the reasoning (nil = no cap, 0 = none).
+    func generate(system: String, user: String, maxTokens: Int,
+                  thinkBudget: Int? = nil) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             lock.withLock { cancelRequested = false }
-            continuation.onTermination = { [weak self] _ in self?.cancel() }
+            // Only a consumer that stops listening cancels; a normal finish must not, or its late callback
+            // would cancel the next reply.
+            continuation.onTermination = { [weak self] termination in
+                if case .cancelled = termination { self?.cancel() }
+            }
             queue.async { [self] in
                 guard let engine else { return continuation.finish(throwing: LlamaError.notLoaded) }
                 let box = Unmanaged.passRetained(TokenBox(emit: { continuation.yield($0) },
                                                           cancelled: { [self] in isCancelled }))
                 defer { box.release() }
                 var out = mx_stats()
-                let code = mx_generate(engine, system, user, Int32(maxTokens), { piece, user in
+                let code = mx_generate(engine, system, user, Int32(maxTokens), Int32(thinkBudget ?? -1), { piece, user in
                     let box = Unmanaged<TokenBox>.fromOpaque(user!).takeUnretainedValue()
                     box.append(piece!)
                     return !box.cancelled()
@@ -103,7 +110,7 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
                 box.takeUnretainedValue().flush()
                 let decodeMs = out.total_ms - out.ttft_ms
                 let result = LlamaStats(
-                    promptTokens: Int(out.n_prompt), generatedTokens: Int(out.n_gen), ttftMs: out.ttft_ms,
+                    promptTokens: Int(out.n_prompt), generatedTokens: Int(out.n_gen), thinkTokens: Int(out.n_think), ttftMs: out.ttft_ms,
                     tokensPerSecond: decodeMs > 0 ? Double(max(out.n_gen - 1, 0)) / (decodeMs / 1000) : 0)
                 lock.withLock { stats = result }
                 if code == 0 { continuation.finish() } else { continuation.finish(throwing: LlamaError.generateFailed(code)) }

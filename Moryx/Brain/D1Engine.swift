@@ -53,6 +53,7 @@ nonisolated struct D1Answer: Sendable {
     var top: Int { probabilities.indices.max { probabilities[$0] < probabilities[$1] }! }
     var confidence: Double { probabilities[top] }
     var isUnsure: Bool { confidence < Tunables.unsureBelow }
+    static let unsureBelow = Tunables.unsureBelow
 }
 
 nonisolated enum D1Error: LocalizedError {

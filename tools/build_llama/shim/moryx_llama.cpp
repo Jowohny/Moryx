@@ -89,7 +89,7 @@ static std::string chat_prompt(llama_model *model, const char *system, const cha
     return n < 0 ? std::string(user_msg) : std::string(buf.data(), (size_t) n);
 }
 
-extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_msg, int max_tokens,
+extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_msg, int max_tokens, int think_budget,
                            mx_token_cb on_token, void *user, mx_stats *out) {
     if (!e) return -1;
     mx_stats stats{};
@@ -119,14 +119,34 @@ extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_ms
     for (size_t i = 0; i < inp.size(); ++i) batch.add(inp[i], (llama_pos) i, seq, i + 1 == inp.size());
     if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) return -3;
     llama_pos n_past = (llama_pos) inp.size();
+    // Reasoning cap: count tokens inside <think>…</think>; at the budget, feed "</think>" as if the model wrote it.
+    const std::vector<llama_token> think_close = common_tokenize(ctx, "</think>\n\n", false, true);
+    bool thinking = false;
+    std::string recent; // last few pieces, to spot the tags even when they span tokens
     while (!stop) {
-        const llama_token id = common_sampler_sample(smpl.get(), ctx, -1);
+        llama_token id = common_sampler_sample(smpl.get(), ctx, -1);
         common_sampler_accept(smpl.get(), id, true);
         if (llama_vocab_is_eog(vocab, id)) break;
         emit(id);
         if (stop) break;
+        recent = (recent + common_token_to_piece(ctx, id));
+        if (recent.size() > 16) recent.erase(0, recent.size() - 16);
+        if (!thinking && recent.find("<think>") != std::string::npos) { thinking = true; recent.clear(); }
+        else if (thinking && recent.find("</think>") != std::string::npos) { thinking = false; recent.clear(); }
+        else if (thinking) stats.n_think++;
+
         batch.clear();
-        batch.add(id, n_past++, seq, true);
+        if (thinking && think_budget >= 0 && stats.n_think >= think_budget) {
+            batch.add(id, n_past++, seq, false);
+            for (size_t i = 0; i < think_close.size(); ++i) {
+                batch.add(think_close[i], n_past++, seq, i + 1 == think_close.size());
+                common_sampler_accept(smpl.get(), think_close[i], true);
+                on_token(common_token_to_piece(ctx, think_close[i]).c_str(), user);
+            }
+            thinking = false; recent.clear();
+        } else {
+            batch.add(id, n_past++, seq, true);
+        }
         if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) return -3;
     }
 
