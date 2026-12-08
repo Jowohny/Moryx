@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 
 /// One model file Moryx downloads from Hugging Face. `filename` may contain folders (the repo's path);
@@ -51,7 +52,40 @@ nonisolated enum ModelStore {
                   bytes: 259, sha256: "03efc74b752b899b6292ff7e607738be59e6f206fec9aca32bbc05e9184090fc"),
     ]
 
-    static var downloadable: [ModelFile] { [system2] + d1 }
+    /// Tool retrieval: Qwen3-Embedding-0.6B as an 8-bit Core ML package for the Neural Engine (erjigit17's
+    /// quantization of neuradex's conversion, pinned), plus Qwen's own tokenizer. Compiled on the phone like d1.
+    static let embedPackage = "qwen3-embedding.mlpackage"
+    static let embedCompiled = "qwen3-embedding.mlmodelc"
+    static let embedTokenizer = "qwen3-embedding-tokenizer"
+    static let embed = [
+        ModelFile(id: "embed-manifest", repo: "erjigit17/qwen3-embedding-0.6b-ane-coreml-8bit",
+                  revision: "78fd9fc74a9a38682f952b447ed84043fa879e0e",
+                  filename: "qwen3-b1_s128-8bit.mlpackage/Manifest.json", localName: "\(embedPackage)/Manifest.json",
+                  bytes: 617, sha256: "455eb2d5806f118b51fab989fbb6d3057757024bbd4168996b150a939602dd31"),
+        ModelFile(id: "embed-model", repo: "erjigit17/qwen3-embedding-0.6b-ane-coreml-8bit",
+                  revision: "78fd9fc74a9a38682f952b447ed84043fa879e0e",
+                  filename: "qwen3-b1_s128-8bit.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+                  localName: "\(embedPackage)/Data/com.apple.CoreML/model.mlmodel",
+                  bytes: 645_191, sha256: "7d24aa9fc46fcea3d17af383e316ee119a2187606c1c6c39039edbc4cbcf0094"),
+        ModelFile(id: "embed-weights", repo: "erjigit17/qwen3-embedding-0.6b-ane-coreml-8bit",
+                  revision: "78fd9fc74a9a38682f952b447ed84043fa879e0e",
+                  filename: "qwen3-b1_s128-8bit.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+                  localName: "\(embedPackage)/Data/com.apple.CoreML/weights/weight.bin",
+                  bytes: 596_927_872, sha256: "a27e83e63117af006e601b36955c7539a2b5e4f8ab2984691f8845dcec4a16a0"),
+        ModelFile(id: "embed-tokenizer", repo: "Qwen/Qwen3-Embedding-0.6B",
+                  revision: "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+                  filename: "tokenizer.json", localName: "\(embedTokenizer)/tokenizer.json",
+                  bytes: 11_423_705, sha256: "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"),
+        ModelFile(id: "embed-tokenizer-config", repo: "Qwen/Qwen3-Embedding-0.6B",
+                  revision: "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+                  filename: "tokenizer_config.json", localName: "\(embedTokenizer)/tokenizer_config.json",
+                  bytes: 9_706, sha256: "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"),
+    ]
+
+    /// Core ML packages compiled on the phone after download: (package folder, compiled folder).
+    static let packages = [(d1Package, d1Compiled), (embedPackage, embedCompiled)]
+
+    static var downloadable: [ModelFile] { [system2] + d1 + embed }
     static var totalBytes: Int64 { downloadable.reduce(0) { $0 + $1.bytes } }
 
     static var directory: URL {
@@ -66,10 +100,11 @@ nonisolated enum ModelStore {
     }
 
     /// The final file exists with the expected size. Hashing happened before it was moved here.
-    /// d1's package files count as ready once the package has been compiled (the package is then deleted).
+    /// A Core ML package's files count as ready once the package has been compiled (the package is then deleted).
     static func isReady(_ file: ModelFile) -> Bool {
-        if file.localURL.path.contains("/\(d1Package)/"),
-           FileManager.default.fileExists(atPath: directory.appending(path: d1Compiled).path) { return true }
+        for (package, compiled) in packages where file.localURL.path.contains("/\(package)/") {
+            if FileManager.default.fileExists(atPath: directory.appending(path: compiled).path) { return true }
+        }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.localURL.path)[.size] as? Int64) ?? nil
         return size == file.bytes
     }
@@ -78,13 +113,24 @@ nonisolated enum ModelStore {
 
     /// Removes files in the models folder that no current model owns (models Moryx no longer uses).
     static func removeUnknownFiles() {
-        // Top-level names only: a model kept in a folder (d1's package and tokenizer) keeps its whole folder.
+        // Top-level names only: a model kept in a folder (a package or tokenizer) keeps its whole folder.
         let top = { (url: URL) in String(url.path.dropFirst(directory.path.count + 1).split(separator: "/")[0]) }
-        let known = Set(downloadable.flatMap { [$0.localURL, $0.partialURL, $0.resumeURL].map(top) } + [d1Compiled])
+        let known = Set(downloadable.flatMap { [$0.localURL, $0.partialURL, $0.resumeURL].map(top) } + packages.map(\.1))
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names where !known.contains(name) {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
+    }
+
+    /// The compiled model for a downloaded package, compiling it once; the package is then deleted to save space.
+    static func compiledModel(package: String, compiled: String) async throws -> URL {
+        let compiledURL = directory.appending(path: compiled, directoryHint: .isDirectory)
+        if FileManager.default.fileExists(atPath: compiledURL.path) { return compiledURL }
+        let packageURL = directory.appending(path: package, directoryHint: .isDirectory)
+        let temp = try await MLModel.compileModel(at: packageURL)
+        try FileManager.default.moveItem(at: temp, to: compiledURL)
+        try? FileManager.default.removeItem(at: packageURL)
+        return compiledURL
     }
 
     static func deleteAll() {

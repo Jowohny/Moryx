@@ -93,7 +93,7 @@ actor D1Engine {
     func load() async throws {
         guard !isLoaded else { return }
         guard ModelStore.d1.allSatisfy(ModelStore.isReady) else { throw D1Error.missingModel }
-        let compiled = try await Self.compiledModel()
+        let compiled = try await ModelStore.compiledModel(package: ModelStore.d1Package, compiled: ModelStore.d1Compiled)
         if tokenizer == nil { try await loadTokenizer() }
         for (positions, slots) in Self.functions where models[Self.name(positions, slots)] == nil {
             let config = MLModelConfiguration()
@@ -181,17 +181,6 @@ actor D1Engine {
         }
         ids = found
         tokenizer = tok
-    }
-
-    /// The compiled model, compiling the downloaded package once (then the package is deleted to save 0.76 GB).
-    private static func compiledModel() async throws -> URL {
-        let compiled = ModelStore.directory.appending(path: ModelStore.d1Compiled, directoryHint: .isDirectory)
-        if FileManager.default.fileExists(atPath: compiled.path) { return compiled }
-        let package = ModelStore.directory.appending(path: ModelStore.d1Package, directoryHint: .isDirectory)
-        let temp = try await MLModel.compileModel(at: package)
-        try FileManager.default.moveItem(at: temp, to: compiled)
-        try? FileManager.default.removeItem(at: package)
-        return compiled
     }
 
     private static func name(_ positions: Int, _ slots: Int) -> String { "L\(positions)_K\(slots)_B1" }

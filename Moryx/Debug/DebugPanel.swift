@@ -19,6 +19,9 @@ struct DebugPanel: View {
     @State private var d1Status = ""
     @State private var d1Detail = ""
     @State private var d1Busy = false
+    @State private var embedStatus = ""
+    @State private var embedDetail = ""
+    @State private var embedBusy = false
 
     var body: some View {
         NavigationStack {
@@ -32,6 +35,7 @@ struct DebugPanel: View {
 
                 Section("Models") {
                     row("System 1 (D1-OMNI-600M)", ModelStore.d1.allSatisfy(ModelStore.isReady) ? "Ready" : "Missing")
+                    row("Tool finder (Qwen3-Embedding)", ModelStore.embed.allSatisfy(ModelStore.isReady) ? "Ready" : "Missing")
                     row("System 2 (LFM2.5-8B-A1B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
                     row("Download", downloadStatus)
                     Button("Delete downloaded models", role: .destructive) { ModelDownloader.shared.deleteAll() }
@@ -43,6 +47,14 @@ struct DebugPanel: View {
                     if d1Busy { ProgressView() }
                     if !d1Status.isEmpty { Text(d1Status).font(.footnote.monospacedDigit()) }
                     if !d1Detail.isEmpty { Text(d1Detail).font(.footnote) }
+                }
+
+                Section("Tool finder (Qwen3-Embedding, Neural Engine)") {
+                    Button("Run checks") { checkEmbed() }
+                        .disabled(embedBusy)
+                    if embedBusy { ProgressView() }
+                    if !embedStatus.isEmpty { Text(embedStatus).font(.footnote.monospacedDigit()) }
+                    if !embedDetail.isEmpty { Text(embedDetail).font(.footnote) }
                 }
 
                 Section("System 2 (8B, GPU)") {
@@ -157,6 +169,23 @@ struct DebugPanel: View {
                 d1Status = "Failed: \(error.localizedDescription)"
             }
             d1Busy = false
+        }
+    }
+
+    private func checkEmbed() {
+        embedBusy = true
+        embedDetail = ""
+        embedStatus = "Loading (first time: about a minute)…"
+        Task {
+            do {
+                let r = try await EmbedChecks.run()
+                embedStatus = String(format: "%@ · wrong top %d/%d · drift %.3f · %.0f ms",
+                                     r.passed ? "PASS" : "FAIL", r.wrongTop, r.total, r.maxDrift, r.medianMs)
+                embedDetail = r.failures.map { "Differs: \($0)" }.joined(separator: "\n")
+            } catch {
+                embedStatus = "Failed: \(error.localizedDescription)"
+            }
+            embedBusy = false
         }
     }
 
