@@ -62,6 +62,8 @@ actor EmbedEngine {
         model = try await MLModel.load(contentsOf: compiled, configuration: config)
     }
 
+    /// Debug only: the app keeps System 1 loaded (see `BrainEngine`), because reloading after an unload made the
+    /// Neural Engine hold far more memory.
     func unload() {
         model = nil
     }

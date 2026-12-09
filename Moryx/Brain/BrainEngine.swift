@@ -12,9 +12,12 @@ private enum Tunables {
     static let system2MinAvailableMB = 1_000
 }
 
-/// Loads and unloads every model: System 1 (the tool finder and d1, Neural Engine) and System 2 (the 8B, GPU).
+/// Loads the models: System 1 (the tool finder and d1, Neural Engine) and System 2 (the 8B, GPU).
 /// Moryx turning on loads them, smallest first, one at a time (loading together stacks their peaks).
-/// Turning off unloads them, and so does staying in the background past `backgroundGrace`.
+/// Turning off unloads the 8B, and so does staying in the background past `backgroundGrace`.
+/// System 1 stays loaded for the life of the app (about 0.6 GB): reloading d1 after an unload made the
+/// Neural Engine hold about 3.8 GB instead of 0.1 GB (each of its 5 functions got its own weights; measured
+/// 2026-12-08), which left no room for the 8B.
 @MainActor
 @Observable
 final class BrainEngine {
@@ -59,20 +62,17 @@ final class BrainEngine {
         System2Engine.shared.cancel()
         phase = .unloaded
         progress = 0
-        system1Ready = false
         system2Ready = false
         let previousUnload = unloadTask
         unloadTask = Task.detached {
             await previousUnload?.value
             await load?.value
             System2Engine.shared.unload()
-            await D1Engine.shared.unload()
-            await EmbedEngine.shared.unload()
         }
     }
 
-    /// iOS is short on memory while Moryx is in the background: free the models now. Moryx stays on, so they
-    /// load again (with the warm-up) when the user comes back.
+    /// iOS is short on memory while Moryx is in the background: free the 8B now. Moryx stays on, so it loads
+    /// again (with the warm-up) when the user comes back.
     func memoryWarningInBackground() {
         endBackgroundGrace()
         turnOff()
@@ -97,15 +97,13 @@ final class BrainEngine {
     }
 
     /// After a download finishes: do d1's and the tool finder's slow first load (the Neural Engine compiles
-    /// them, about a minute after an install) now, so turning Moryx on later is quick. Unloads them again
-    /// unless Moryx turned on meanwhile.
+    /// them, about a minute after an install) now, so turning Moryx on later is quick. They stay loaded.
     func prepareAfterDownload() {
         Task {
             try? await EmbedEngine.shared.load()
             try? await D1Engine.shared.load()
-            guard phase == .unloaded else { return }
-            await D1Engine.shared.unload()
-            await EmbedEngine.shared.unload()
+            let d1 = await D1Engine.shared.isLoaded, embed = await EmbedEngine.shared.isLoaded
+            system1Ready = d1 && embed
         }
     }
 
