@@ -93,6 +93,12 @@ enum SphereTunables {
     static let entranceDelaySpread: Double = 0.35
     /// Overshoot of the springy landing.
     static let entranceBackOvershoot: Double = 1.35
+
+    // Warm-up (Gather): while the models load, only some dots are lit; more join as loading progresses.
+    /// Share of dots lit at 0% loaded.
+    static let warmupMinFraction: Double = 0.15
+    /// How long a dot takes to fade in once it joins (seconds).
+    static let dotJoinDuration: Double = 0.35
 }
 
 // MARK: - Geometry
@@ -119,11 +125,13 @@ struct SphereGeometry {
 
     private let points: [Dot]
     var count: Int { points.count }
+    /// Each dot's place in the warm-up's joining order (a fixed shuffle, so dots join all over the sphere).
+    let joinRank: [Int]
 
     init(count: Int = SphereTunables.dotCount) {
         var rng = SplitMix64(seed: 0x4D6F7279)
         let golden = Double.pi * (3 - 5.0.squareRoot())
-        points = (0..<count).map { i in
+        let points = (0..<count).map { i in
             let y = 1 - 2 * (Double(i) + 0.5) / Double(count)
             let r = (1 - y * y).squareRoot()
             let theta = Double(i) * golden
@@ -131,6 +139,12 @@ struct SphereGeometry {
             return Dot(x: x, y: y, z: z, lat: asin(y), lon: atan2(z, x),
                        phase: rng.nextUnit(), delay: rng.nextUnit())
         }
+        var rank = [Int](repeating: 0, count: count)
+        for (position, index) in points.indices.sorted(by: { points[$0].phase < points[$1].phase }).enumerated() {
+            rank[index] = position
+        }
+        self.points = points
+        joinRank = rank
     }
 
     /// Positions, sizes and opacities of every dot for one frame.
@@ -140,8 +154,10 @@ struct SphereGeometry {
     ///   - level: smoothed voice level 0...1.
     ///   - pulse: thinking pulse 0...1.
     ///   - entrance: 0 = all dots inside the island, 1 = fully formed sphere.
+    ///   - lit: per-dot brightness 0...1 for the warm-up (nil = all lit).
     func dots(t: Double, rotation: Double, weights w: SphereWeights, level: Double, pulse: Double,
-              entrance: Double, center: CGPoint, radius: CGFloat, islandPoint: CGPoint) -> [DotSample] {
+              entrance: Double, center: CGPoint, radius: CGFloat, islandPoint: CGPoint,
+              lit: [Double]? = nil) -> [DotSample] {
         typealias T = SphereTunables
         let ca = cos(rotation), sa = sin(rotation)
         let ct = cos(T.tiltRadians), st = sin(T.tiltRadians)
@@ -152,7 +168,7 @@ struct SphereGeometry {
         var out = [DotSample]()
         out.reserveCapacity(points.count)
 
-        for p in points {
+        for (index, p) in points.enumerated() {
             var x = p.x, y = p.y, z = p.z
 
             // Thinking: Orbits — latitude bands shear at different speeds and breathe in/out.
@@ -196,6 +212,7 @@ struct SphereGeometry {
                 size *= 0.4 + 0.6 * e
             }
 
+            if let lit { alpha *= lit[index] }
             out.append(DotSample(point: CGPoint(x: px, y: py), radius: CGFloat(size), alpha: alpha))
         }
         return out

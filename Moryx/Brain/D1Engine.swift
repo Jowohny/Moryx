@@ -88,11 +88,23 @@ actor D1Engine {
 
     var isLoaded: Bool { tokenizer != nil && models.count == Self.functions.count }
 
+    /// Concurrent callers share one load (actor methods interleave at each await, so without this two
+    /// callers would each load a full copy).
+    private var loading: Task<Void, Error>?
+
     /// Compiles the downloaded package on first use, then loads the tokenizer and every function onto the
     /// Neural Engine. The first load after a download takes tens of seconds (the OS compiles for the Neural
     /// Engine and caches it); later loads are fast.
     func load() async throws {
-        guard !isLoaded else { return }
+        if isLoaded { return }
+        if let loading { return try await loading.value }
+        let task = Task { try await loadNow() }
+        loading = task
+        defer { loading = nil }
+        try await task.value
+    }
+
+    private func loadNow() async throws {
         guard ModelStore.d1.allSatisfy(ModelStore.isReady) else { throw D1Error.missingModel }
         let compiled = try await ModelStore.compiledModel(package: ModelStore.d1Package, compiled: ModelStore.d1Compiled)
         if tokenizer == nil { try await loadTokenizer() }

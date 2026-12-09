@@ -1,0 +1,182 @@
+import Foundation
+import Observation
+import UIKit
+
+// MARK: - Tunables
+private enum Tunables {
+    /// After leaving the app, keep the models this long (a quick app switch shouldn't unload them), then free
+    /// them: iOS kills the biggest background apps first. iOS gives a background task about 30 s.
+    static let backgroundGrace: Double = 25
+    /// Load System 2 only if at least this much memory is free for Moryx once System 1 is loaded. The 8B is
+    /// memory-mapped (its weights don't count); this covers its working memory (about 300 MB) plus headroom.
+    static let system2MinAvailableMB = 1_000
+}
+
+/// Loads and unloads every model: System 1 (the tool finder and d1, Neural Engine) and System 2 (the 8B, GPU).
+/// Moryx turning on loads them, smallest first, one at a time (loading together stacks their peaks).
+/// Turning off unloads them, and so does staying in the background past `backgroundGrace`.
+@MainActor
+@Observable
+final class BrainEngine {
+    static let shared = BrainEngine()
+
+    enum Phase: Equatable { case unloaded, loading, ready, failed(String) }
+
+    private(set) var phase: Phase = .unloaded
+    /// 0...1 while loading, weighted by each model's size. Never goes backwards during one load.
+    private(set) var progress: Double = 0
+    private(set) var system1Ready = false
+    private(set) var system2Ready = false
+    var system2Missing: Bool { !ModelStore.isReady(ModelStore.system2) }
+    /// The last load skipped System 2 because the phone was short on memory.
+    private(set) var system2SkippedForMemory = false
+
+    private var loadTask: Task<Void, Never>?
+    /// The last unload; a new load waits for it so it can't be unloaded right after it finishes.
+    private var unloadTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundTimer: Task<Void, Never>?
+    @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+
+    func turnOn() {
+        switch phase {
+        case .unloaded, .failed: break
+        case .loading, .ready: return
+        }
+        phase = .loading
+        progress = 0
+        system2SkippedForMemory = false
+        let previousUnload = unloadTask
+        loadTask = Task {
+            await previousUnload?.value
+            await load()
+        }
+    }
+
+    func turnOff() {
+        let load = loadTask
+        loadTask = nil
+        load?.cancel()
+        System2Engine.shared.cancel()
+        phase = .unloaded
+        progress = 0
+        system1Ready = false
+        system2Ready = false
+        let previousUnload = unloadTask
+        unloadTask = Task.detached {
+            await previousUnload?.value
+            await load?.value
+            System2Engine.shared.unload()
+            await D1Engine.shared.unload()
+            await EmbedEngine.shared.unload()
+        }
+    }
+
+    /// iOS is short on memory while Moryx is in the background: free the models now. Moryx stays on, so they
+    /// load again (with the warm-up) when the user comes back.
+    func memoryWarningInBackground() {
+        endBackgroundGrace()
+        turnOff()
+    }
+
+    /// The app left the screen: free the models after `backgroundGrace`, or sooner if iOS ends the time.
+    func enteredBackground() {
+        guard phase != .unloaded, backgroundTimer == nil else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Unload models") {
+            Task { @MainActor in BrainEngine.shared.backgroundGraceEnded() }
+        }
+        backgroundTimer = Task {
+            try? await Task.sleep(for: .seconds(Tunables.backgroundGrace))
+            guard !Task.isCancelled else { return }
+            backgroundGraceEnded()
+        }
+    }
+
+    /// Back on screen within the grace period: keep everything loaded.
+    func enteredForeground() {
+        endBackgroundGrace()
+    }
+
+    /// After a download finishes: do d1's and the tool finder's slow first load (the Neural Engine compiles
+    /// them, about a minute after an install) now, so turning Moryx on later is quick. Unloads them again
+    /// unless Moryx turned on meanwhile.
+    func prepareAfterDownload() {
+        Task {
+            try? await EmbedEngine.shared.load()
+            try? await D1Engine.shared.load()
+            guard phase == .unloaded else { return }
+            await D1Engine.shared.unload()
+            await EmbedEngine.shared.unload()
+        }
+    }
+
+    private func backgroundGraceEnded() {
+        guard backgroundTimer != nil || backgroundTaskID != .invalid else { return }
+        endBackgroundGrace()
+        turnOff()
+    }
+
+    private func endBackgroundGrace() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+        if backgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            backgroundTaskID = .invalid
+        }
+    }
+
+    // Per-load bookkeeping for `progress`: each model's weight (its bytes, 0 when it can't load) and how far it got.
+    @ObservationIgnored private var weights = (system2: 0.0, d1: 0.0, embed: 0.0)
+    @ObservationIgnored private var done = (system2: 0.0, d1: 0.0, embed: 0.0)
+
+    private func report(system2: Double? = nil, d1: Double? = nil, embed: Double? = nil) {
+        guard phase == .loading else { return }
+        if let system2 { done.system2 = max(done.system2, system2) }
+        if let d1 { done.d1 = d1 }
+        if let embed { done.embed = embed }
+        let total = max(weights.system2 + weights.d1 + weights.embed, 1)
+        let value = (weights.system2 * done.system2 + weights.d1 * done.d1 + weights.embed * done.embed) / total
+        progress = max(progress, min(value, 1))
+    }
+
+    private func load() async {
+        let loadSystem2 = !system2Missing
+        let loadD1 = ModelStore.d1.allSatisfy(ModelStore.isReady)
+        let loadEmbed = ModelStore.embed.allSatisfy(ModelStore.isReady)
+        let bytes = { (files: [ModelFile]) in Double(files.reduce(0) { $0 + $1.bytes }) }
+        weights = (loadSystem2 ? bytes([ModelStore.system2]) : 0, loadD1 ? bytes(ModelStore.d1) : 0,
+                   loadEmbed ? bytes(ModelStore.embed) : 0)
+        done = (0, 0, 0)
+
+        do {
+            // Smallest first, one at a time.
+            if loadEmbed {
+                try await EmbedEngine.shared.load()
+                try Task.checkCancellation()
+                report(embed: 1)
+            }
+            if loadD1 {
+                try await D1Engine.shared.load()
+                try Task.checkCancellation()
+                report(d1: 1)
+            }
+            system1Ready = loadD1 && loadEmbed
+            if loadSystem2 {
+                let availableMB = Int(os_proc_available_memory() / 1_000_000)
+                if availableMB >= Tunables.system2MinAvailableMB {
+                    try await System2Engine.shared.load { value in
+                        Task { @MainActor in BrainEngine.shared.report(system2: value) }
+                    }
+                    try Task.checkCancellation()
+                    system2Ready = true
+                } else {
+                    system2SkippedForMemory = true
+                }
+            }
+            progress = 1
+            phase = .ready
+        } catch {
+            guard !Task.isCancelled else { return }
+            phase = .failed(error.localizedDescription)
+        }
+    }
+}

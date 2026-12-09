@@ -9,6 +9,8 @@ enum StatusLineTunables {
     static let idleHintDelay: Double = 5
     static let idleHint = "Go ahead, I'm listening."
     static let buttonTopPadding: CGFloat = 10
+    static let system2MissingText = "Brain still downloading — quick answers only"
+    static let lowMemoryText = "Phone is low on memory — quick answers only"
 }
 
 /// What shows under the sphere when there's no caption: a problem (with a fix) or an idle hint.
@@ -27,6 +29,15 @@ struct StatusLine: View {
                 }
             } else if mic.lastError != nil {
                 message("Couldn't start the microphone.", action: "Try again") { mic.retryIfNeeded() }
+            } else if case .failed = BrainEngine.shared.phase {
+                message("Couldn't load the brain.", action: "Try again") { BrainEngine.shared.turnOn() }
+            } else if BrainEngine.shared.system2Missing {
+                message(T.system2MissingText)
+            } else if BrainEngine.shared.system2SkippedForMemory {
+                message(T.lowMemoryText, action: "Try again") {
+                    BrainEngine.shared.turnOff()
+                    BrainEngine.shared.turnOn()
+                }
             } else if transcriber.isUnavailable {
                 message("Speech recognition isn't available right now.")
             } else if idleHintVisible {

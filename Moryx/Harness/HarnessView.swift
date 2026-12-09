@@ -23,6 +23,7 @@ private enum Tunables {
 /// Root screen of the app.
 struct HarnessView: View {
     @State private var model = HarnessModel.shared
+    @State private var brain = BrainEngine.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
@@ -60,7 +61,14 @@ struct HarnessView: View {
                             .offset(y: captionTop)
                             .transition(.opacity)
                     }
-                    if model.phase == .active && model.caption == nil && model.toolSteps.isEmpty {
+                    if model.phase == .active && brain.phase == .loading {
+                        WarmupView(progress: brain.progress)
+                            .frame(width: proxy.size.width)
+                            .offset(y: captionTop)
+                            .transition(.opacity)
+                    }
+                    if model.phase == .active && brain.phase != .loading
+                        && model.caption == nil && model.toolSteps.isEmpty {
                         StatusLine(mic: MicrophoneEngine.shared, transcriber: LiveTranscriber.shared)
                             .frame(width: proxy.size.width)
                             .offset(y: captionTop)
@@ -79,6 +87,7 @@ struct HarnessView: View {
                             .transition(.opacity.combined(with: .offset(y: 24)))
                     }
                 }
+                .animation(.easeOut(duration: 0.3), value: brain.phase == .loading)
                 .animation(.easeOut(duration: 0.25), value: model.toolSteps.isEmpty)
                 .animation(.easeOut(duration: 0.25), value: model.caption == nil)
                 // Same pace as the sphere's own per-frame layout blend.
@@ -96,16 +105,25 @@ struct HarnessView: View {
             guard !Task.isCancelled else { return }
             model.finishTransition()
         }
-        // Leaving the app closes Moryx instantly so the mic never runs in the background.
+        // Leaving the app closes Moryx instantly so the mic never runs in the background; the models stay
+        // loaded for a short grace period (a quick app switch keeps them), then unload.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.suspend() }
+            if phase == .background {
+                model.suspend()
+                brain.enteredBackground()
+            }
             // A cold launch from the Action button can try the mic before iOS allows recording.
             if phase == .active {
+                brain.enteredForeground()
                 model.didEnterForeground()
                 model.resumeIfOn()
                 model.restartEntranceIfLaunching()
                 MicrophoneEngine.shared.retryIfNeeded()
             }
+        }
+        // Low on memory while in the background: free the models; they reload with the warm-up on return.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            if scenePhase == .background { brain.memoryWarningInBackground() }
         }
         // Cold launch: Moryx comes back on if it was left on.
         .onAppear {

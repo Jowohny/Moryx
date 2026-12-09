@@ -23,10 +23,33 @@ final class SphereAnimator {
     /// 0 = normal layout, 1 = compact (moved up and shrunk for cards). Eased per frame.
     private(set) var compact: Double = 0
 
+    /// Warm-up: each dot's brightness 0...1. A dot fades in over `dotJoinDuration` once it joins.
+    private(set) var lit = [Double](repeating: 1, count: SphereTunables.dotCount)
+
+    private var lastDt: Double = 0
+    private var wasWarming = false
+
+    /// `progress` 0...1 while the models load. Dots join in `joinRank` order and never fade back out during a
+    /// warm-up; when it ends the rest fade in. A new warm-up starts by dimming the dots that haven't joined.
+    func stepWarmup(warming: Bool, progress: Double, joinRank: [Int], reduceMotion: Bool) {
+        typealias T = SphereTunables
+        let starting = warming && !wasWarming
+        wasWarming = warming
+        let gathered = warming ? progress : 1
+        let dt = lastDt
+        let joined = reduceMotion ? lit.count
+            : Int((T.warmupMinFraction + (1 - T.warmupMinFraction) * min(max(gathered, 0), 1)) * Double(lit.count))
+        let rate = dt / T.dotJoinDuration
+        for i in lit.indices {
+            if joinRank[i] < joined { lit[i] = min(lit[i] + rate, 1) } else if starting { lit[i] = 0 }
+        }
+    }
+
     func step(now: Date, target: HarnessState, rawLevel: Double, reduceMotion: Bool, compactTarget: Bool) {
         typealias T = SphereTunables
         let dt = min(lastFrame.map { now.timeIntervalSince($0) } ?? 0, 0.05)
         lastFrame = now
+        lastDt = dt
         t += dt
 
         fpsFrames += 1
@@ -73,6 +96,7 @@ struct SphereView: View {
     @State private var animator = SphereAnimator()
     @State private var clock = FrameClock()
     @State private var geometry = SphereGeometry()
+    @State private var brain = BrainEngine.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -90,6 +114,8 @@ struct SphereView: View {
         typealias T = SphereTunables
         animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion,
                       compactTarget: !model.cards.isEmpty)
+        animator.stepWarmup(warming: brain.phase == .loading, progress: brain.progress,
+                            joinRank: geometry.joinRank, reduceMotion: reduceMotion)
 
         let (center, radius) = T.layout(in: size, compact: animator.compact)
         let rgb = animator.rgb
@@ -122,7 +148,8 @@ struct SphereView: View {
             entrance: clampedEntrance,
             center: center,
             radius: radius,
-            islandPoint: islandPoint
+            islandPoint: islandPoint,
+            lit: animator.lit
         )
         var dotLayer = context
         dotLayer.blendMode = .plusLighter

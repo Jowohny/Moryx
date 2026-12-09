@@ -220,6 +220,7 @@ final class ModelDownloader {
                     shared.state = .failed(Tunables.corruptedMessage)
                 } else if ModelStore.allReady {
                     shared.state = .done
+                    BrainEngine.shared.prepareAfterDownload()
                 } else if shared.state == .verifying {
                     shared.state = .downloading(fraction: shared.fraction)
                 }

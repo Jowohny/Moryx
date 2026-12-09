@@ -35,9 +35,21 @@ actor EmbedEngine {
 
     var isLoaded: Bool { tokenizer != nil && model != nil }
 
+    /// Concurrent callers share one load (actor methods interleave at each await, so without this two
+    /// callers would each load a full copy).
+    private var loading: Task<Void, Error>?
+
     /// Compiles the downloaded package on first use, then loads it onto the Neural Engine.
     func load() async throws {
-        guard !isLoaded else { return }
+        if isLoaded { return }
+        if let loading { return try await loading.value }
+        let task = Task { try await loadNow() }
+        loading = task
+        defer { loading = nil }
+        try await task.value
+    }
+
+    private func loadNow() async throws {
         guard ModelStore.embed.allSatisfy(ModelStore.isReady) else { throw EmbedError.missingModel }
         let compiled = try await ModelStore.compiledModel(package: ModelStore.embedPackage,
                                                           compiled: ModelStore.embedCompiled)

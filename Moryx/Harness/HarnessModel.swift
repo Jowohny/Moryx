@@ -181,10 +181,15 @@ final class HarnessModel {
         transitionStartProgress = startProgress
         reduceMotion = UIAccessibility.isReduceMotionEnabled
 
-        // The microphone runs only while the harness is opening or open.
+        // The microphone runs only while the harness is opening or open. The models load when Moryx turns on
+        // and unload only when it's turned off (leaving the app keeps them).
         switch newPhase {
-        case .entering: MicrophoneEngine.shared.requestStart()
-        case .exiting: MicrophoneEngine.shared.stop()
+        case .entering:
+            MicrophoneEngine.shared.requestStart()
+            BrainEngine.shared.turnOn()
+        case .exiting:
+            MicrophoneEngine.shared.stop()
+            if !isOn { BrainEngine.shared.turnOff() }
         case .resting: MicrophoneEngine.shared.stop()
         case .active: break
         }

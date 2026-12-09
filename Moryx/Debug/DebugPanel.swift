@@ -38,6 +38,7 @@ struct DebugPanel: View {
                     row("Tool finder (Qwen3-Embedding)", ModelStore.embed.allSatisfy(ModelStore.isReady) ? "Ready" : "Missing")
                     row("System 2 (LFM2.5-8B-A1B)", ModelStore.isReady(ModelStore.system2) ? "Ready" : "Missing")
                     row("Download", downloadStatus)
+                    row("Brain", brainStatus)
                     Button("Delete downloaded models", role: .destructive) { ModelDownloader.shared.deleteAll() }
                 }
 
@@ -169,6 +170,17 @@ struct DebugPanel: View {
                 d1Status = "Failed: \(error.localizedDescription)"
             }
             d1Busy = false
+        }
+    }
+
+    private var brainStatus: String {
+        let brain = BrainEngine.shared
+        let systems = "S1 \(brain.system1Ready ? "ready" : "–") · S2 \(brain.system2Ready ? "ready" : "–")"
+        switch brain.phase {
+        case .unloaded: return "Unloaded"
+        case .loading: return "Loading \(Int(brain.progress * 100))% · \(systems)"
+        case .ready: return "Ready · \(systems)\(brain.system2SkippedForMemory ? " · 8B skipped (low memory)" : "")"
+        case .failed(let message): return "Failed: \(message)"
         }
     }
 
