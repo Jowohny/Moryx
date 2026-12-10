@@ -28,8 +28,17 @@ nonisolated enum Effort: Int, Sendable, Comparable {
 
     static func < (a: Effort, b: Effort) -> Bool { a.rawValue < b.rawValue }
 
+    /// d1's effort plus the route probabilities it came from.
+    struct Decision: Sendable {
+        let effort: Effort
+        /// answer, tools, think.
+        let probabilities: [Double]
+    }
+
+    static func decide(_ request: String) async throws -> Effort { try await decision(request).effort }
+
     /// answer → low, think → high, tools → by how many actions the request has. Unsure → one level up.
-    static func decide(_ request: String) async throws -> Effort {
+    static func decision(_ request: String) async throws -> Decision {
         let d1 = D1Engine.shared
         // The router: a 3-way and a 4-way question, averaged (lookup + action fold into tools).
         let a = try await d1.decide(state: request, question: router3).probabilities
@@ -44,7 +53,7 @@ nonisolated enum Effort: Int, Sendable, Comparable {
         default: actions == 1 ? .low : actions <= Tunables.mediumMaxActions ? .medium : .high
         }
         if p[move] < D1Answer.unsureBelow { effort = Effort(rawValue: min(effort.rawValue + 1, 2))! }
-        return effort
+        return Decision(effort: effort, probabilities: p)
     }
 
     /// Clauses joined by "and", "then", commas and the like.
