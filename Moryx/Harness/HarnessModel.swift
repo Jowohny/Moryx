@@ -175,18 +175,25 @@ final class HarnessModel {
         }
     }
 
+    /// Starts the microphone once Moryx is open and the brain is ready. Called on open and when loading ends.
+    func startMicIfBrainReady() {
+        guard phase == .entering || phase == .active, BrainEngine.shared.phase == .ready else { return }
+        MicrophoneEngine.shared.requestStart()
+    }
+
     private func setPhase(_ newPhase: HarnessPhase, startProgress: Double = 0) {
         phase = newPhase
         phaseChangedAt = .now
         transitionStartProgress = startProgress
         reduceMotion = UIAccessibility.isReduceMotionEnabled
 
-        // The microphone runs only while the harness is opening or open. The models load when Moryx turns on
-        // and unload only when it's turned off (leaving the app keeps them).
+        // The microphone runs only while the harness is open and the brain has loaded (during the warm-up it
+        // would caption speech over the loading bar). The models load when Moryx turns on and unload only when
+        // it's turned off (leaving the app keeps them).
         switch newPhase {
         case .entering:
-            MicrophoneEngine.shared.requestStart()
             BrainEngine.shared.turnOn()
+            startMicIfBrainReady()
         case .exiting:
             MicrophoneEngine.shared.stop()
             if !isOn { BrainEngine.shared.turnOff() }

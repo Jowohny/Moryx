@@ -125,6 +125,10 @@ struct HarnessView: View {
                 MicrophoneEngine.shared.retryIfNeeded()
             }
         }
+        // The mic waits for the warm-up to finish.
+        .onChange(of: brain.phase) { _, phase in
+            if phase == .ready { model.startMicIfBrainReady() }
+        }
         // Low on memory while in the background: free the models; they reload with the warm-up on return.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             if scenePhase == .background { brain.memoryWarningInBackground() }
