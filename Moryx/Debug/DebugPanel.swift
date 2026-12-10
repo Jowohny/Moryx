@@ -13,6 +13,7 @@ struct DebugPanel: View {
     @Bindable var model: HarnessModel
     let mic: MicrophoneEngine
     @AppStorage(SetupView.completedKey) private var hasCompletedSetup = true
+    @Environment(\.dismiss) private var dismiss
     @State private var system2Status = ""
     @State private var system2Reply = ""
     @State private var system2Busy = false
@@ -31,6 +32,7 @@ struct DebugPanel: View {
                     Button("Open setup") { hasCompletedSetup = false }
                     Button("Run sample plan") { model.runSamplePlan(failing: false) }
                     Button("Run failing plan") { model.runSamplePlan(failing: true) }
+                    NavigationLink("Benchmark & gate") { BenchmarkView { dismiss() } }
                 }
 
                 Section("Models") {

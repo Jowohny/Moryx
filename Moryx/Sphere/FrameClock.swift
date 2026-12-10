@@ -38,5 +38,6 @@ final class FrameClock: NSObject {
 
     @objc private func tick(_ link: CADisplayLink) {
         now = Date()
+        FrameStats.shared.tick(link.timestamp)
     }
 }

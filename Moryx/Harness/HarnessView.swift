@@ -24,6 +24,7 @@ private enum Tunables {
 struct HarnessView: View {
     @State private var model = HarnessModel.shared
     @State private var brain = BrainEngine.shared
+    @State private var gate = GateRun.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
@@ -96,7 +97,10 @@ struct HarnessView: View {
             }
 
             IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
+
+            if let r = gate.overlay { gateOverlay(r).transition(.opacity) }
         }
+        .animation(.easeOut(duration: 0.3), value: gate.overlay == nil)
         .animation(.easeInOut(duration: 0.4), value: model.phase == .resting)
         // Finish the open/close once its animation has had time to play.
         .task(id: model.phaseChangedAt) {
@@ -163,6 +167,19 @@ struct HarnessView: View {
         case .microphone: return MicrophoneEngine.shared.level.read()
         case .fake: return FakeVoiceSignal.listening(t: t)
         }
+    }
+
+    /// Shown for a few seconds after a gate run (the debug panel is closed while it runs).
+    private func gateOverlay(_ r: GateResult) -> some View {
+        Text(String(format: "Gate %@ · p95 %.1f ms · %.1f tok/s", r.passed ? "PASS" : "FAIL", r.frame.p95Ms,
+                    r.tokensPerSecond))
+            .font(.footnote.monospacedDigit().weight(.medium))
+            .foregroundStyle(r.passed ? .green : .red)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, Tunables.hintBottomPadding)
+            .allowsHitTesting(false)
     }
 
     private var swipeHint: some View {
