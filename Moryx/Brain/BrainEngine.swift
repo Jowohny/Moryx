@@ -30,7 +30,8 @@ final class BrainEngine {
     private(set) var progress: Double = 0
     private(set) var system1Ready = false
     private(set) var system2Ready = false
-    var system2Missing: Bool { !ModelStore.isReady(ModelStore.system2) }
+    /// Stored (not read from disk on every access) so views update when the download finishes.
+    private(set) var system2Missing = !ModelStore.isReady(ModelStore.system2)
     /// The last load skipped System 2 because the phone was short on memory.
     private(set) var system2SkippedForMemory = false
 
@@ -74,15 +75,14 @@ final class BrainEngine {
     /// iOS is short on memory while Moryx is in the background: free the 8B now. Moryx stays on, so it loads
     /// again (with the warm-up) when the user comes back.
     func memoryWarningInBackground() {
-        endBackgroundGrace()
-        turnOff()
+        unloadThenEndBackgroundTime()
     }
 
     /// The app left the screen: free the models after `backgroundGrace`, or sooner if iOS ends the time.
     func enteredBackground() {
         guard phase != .unloaded, backgroundTimer == nil else { return }
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Unload models") {
-            Task { @MainActor in BrainEngine.shared.backgroundGraceEnded() }
+            Task { @MainActor in BrainEngine.shared.backgroundGraceEnded(expired: true) }
         }
         backgroundTimer = Task {
             try? await Task.sleep(for: .seconds(Tunables.backgroundGrace))
@@ -98,19 +98,45 @@ final class BrainEngine {
 
     /// After a download finishes: do d1's and the tool finder's slow first load (the Neural Engine compiles
     /// them, about a minute after an install) now, so turning Moryx on later is quick. They stay loaded.
+    /// If Moryx is already on without the 8B (it was still downloading), reload so the 8B comes in too.
     func prepareAfterDownload() {
+        system2Missing = !ModelStore.isReady(ModelStore.system2)
         Task {
             try? await EmbedEngine.shared.load()
             try? await D1Engine.shared.load()
             let d1 = await D1Engine.shared.isLoaded, embed = await EmbedEngine.shared.isLoaded
             system1Ready = d1 && embed
+            if phase == .ready, !system2Ready, !system2Missing {
+                turnOff()
+                turnOn()
+            }
         }
     }
 
-    private func backgroundGraceEnded() {
+    /// The background task's time ran out (iOS needs it ended now) or our grace timer fired.
+    private func backgroundGraceEnded(expired: Bool = false) {
         guard backgroundTimer != nil || backgroundTaskID != .invalid else { return }
-        endBackgroundGrace()
+        if expired {
+            turnOff()
+            endBackgroundGrace()
+        } else {
+            unloadThenEndBackgroundTime()
+        }
+    }
+
+    /// Unload the 8B, and hand the background time back only once it's actually freed: ending it first lets
+    /// iOS suspend Moryx while it still holds the 8B, which is what gets a background app killed.
+    private func unloadThenEndBackgroundTime() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
         turnOff()
+        let id = backgroundTaskID, unload = unloadTask
+        backgroundTaskID = .invalid
+        guard id != .invalid else { return }
+        Task {
+            await unload?.value
+            UIApplication.shared.endBackgroundTask(id)
+        }
     }
 
     private func endBackgroundGrace() {
@@ -137,6 +163,7 @@ final class BrainEngine {
     }
 
     private func load() async {
+        system2Missing = !ModelStore.isReady(ModelStore.system2)
         let loadSystem2 = !system2Missing
         let loadD1 = ModelStore.d1.allSatisfy(ModelStore.isReady)
         let loadEmbed = ModelStore.embed.allSatisfy(ModelStore.isReady)

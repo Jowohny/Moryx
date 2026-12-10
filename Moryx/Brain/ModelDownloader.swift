@@ -17,6 +17,8 @@ private nonisolated enum Tunables {
     static let corruptedMessage = "Download was corrupted — try again"
     /// After the app was swiped away, wait this long for every file to report in, then resume them together.
     static let restartDelay: Double = 0.5
+    /// A file that fails its SHA-256 check downloads again by itself this many times before the error shows.
+    static let corruptRetries = 2
 }
 
 /// Downloads Moryx's brain (System 2 and d1, System 1) in a background URLSession.
@@ -49,6 +51,10 @@ final class ModelDownloader {
     @ObservationIgnored private var pausing = false
     @ObservationIgnored private var restartPending = false
     @ObservationIgnored private var verifying: Set<String> = []
+    /// True between `start()` asking for the running tasks and creating the missing ones, so a second
+    /// `start()` (double tap, reconnect + restart) can't create a duplicate task for the same file.
+    @ObservationIgnored private var starting = false
+    @ObservationIgnored private var corruptCount: [String: Int] = [:]
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private let delegate = DownloadDelegate()
 
@@ -90,6 +96,8 @@ final class ModelDownloader {
             return
         }
 
+        guard !starting else { return }
+        starting = true
         pausing = false
         let session = ensureSession()
         session.getAllTasks { tasks in
@@ -107,6 +115,7 @@ final class ModelDownloader {
                     task.taskDescription = file.id
                     task.resume()
                 }
+                shared.starting = false
                 shared.state = .downloading(fraction: shared.fraction)
             }
         }
@@ -184,9 +193,14 @@ final class ModelDownloader {
 
     // MARK: Session events (main queue)
 
+    /// A file is being checked: a second copy that finishes now must not replace the one being hashed.
+    fileprivate func isVerifying(_ id: String) -> Bool { verifying.contains(id) }
+
     fileprivate func wrote(id: String, total: Int64) {
         received[id] = total
         updateFraction()
+        // A failure stays on screen until the user retries; another file's progress mustn't hide it.
+        if case .failed = state { return }
         if !pausing, state != .verifying { state = .downloading(fraction: fraction) }
     }
 
@@ -195,7 +209,7 @@ final class ModelDownloader {
         log.info("finished \(id), verifying")
         guard !verifying.contains(id) else { return }
         verifying.insert(id)
-        state = .verifying
+        if case .failed = state {} else { state = .verifying } // keep another file's failure visible
         // Checking 5 GB takes a while; ask iOS for time in case the app is in the background.
         let background = UIApplication.shared.beginBackgroundTask(withName: "Verify \(id)")
         Task.detached(priority: .utility) {
@@ -217,7 +231,13 @@ final class ModelDownloader {
                 if !ok {
                     shared.received[file.id] = 0
                     shared.updateFraction()
-                    shared.state = .failed(Tunables.corruptedMessage)
+                    let tries = shared.corruptCount[file.id, default: 0] + 1
+                    shared.corruptCount[file.id] = tries
+                    if tries <= Tunables.corruptRetries {
+                        shared.start() // download it again
+                    } else {
+                        shared.state = .failed(Tunables.corruptedMessage)
+                    }
                 } else if ModelStore.allReady {
                     shared.state = .done
                     BrainEngine.shared.prepareAfterDownload()
@@ -324,6 +344,9 @@ private nonisolated final class DownloadDelegate: NSObject, URLSessionDownloadDe
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let id = downloadTask.taskDescription,
               let file = ModelStore.downloadable.first(where: { $0.id == id }) else { return }
+        // A duplicate copy finishing while the first is being checked: drop it (the temp file goes away
+        // when this returns), so only the hashed file can ever be moved where the loader looks.
+        if MainActor.assumeIsolated({ ModelDownloader.shared.isVerifying(id) }) { return }
         // The temp file is deleted when this returns, so move it now.
         try? FileManager.default.removeItem(at: file.partialURL)
         do {
