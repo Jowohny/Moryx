@@ -56,14 +56,15 @@ final class TurnRunner {
     }
 
     /// Moryx closed or turned off: stop the reply and clear it.
+    /// Does nothing when no turn is running: cancelling the engine then would abort an 8B load in progress
+    /// (leaving the app during the warm-up).
     func cancel() {
+        guard isRunning else { return }
         task?.cancel()
         task = nil
         System2Engine.shared.cancel()
-        if isRunning {
-            HarnessModel.shared.caption = nil
-            HarnessModel.shared.state = .listening
-        }
+        HarnessModel.shared.caption = nil
+        HarnessModel.shared.state = .listening
         isRunning = false
     }
 

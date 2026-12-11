@@ -1,4 +1,5 @@
 import AVFAudio
+import CoreMedia
 import Speech
 import Observation
 
@@ -27,11 +28,17 @@ final class LiveTranscriber {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var finalized = ""
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
+    /// End of the audio in the latest result, and how far has already been sent. A final result that arrives
+    /// after its words were sent (tap, or a pause on volatile text) would otherwise be sent again.
+    @ObservationIgnored private var heardThrough = CMTime.zero
+    @ObservationIgnored private var sentThrough = CMTime.zero
 
     /// Starts transcribing buffers the mic tap sends through `feed`.
     func start(feed: TapProcessor) {
         stop()
         finalized = ""
+        heardThrough = .zero
+        sentThrough = .zero
         isUnavailable = false
         let (buffers, bufferInput) = AsyncStream<PCMChunk>.makeStream(bufferingPolicy: .bufferingNewest(64))
         feed.setFeed(bufferInput)
@@ -61,6 +68,8 @@ final class LiveTranscriber {
                 tasks.append(Task.detached { await Self.convert(buffers, to: format, into: analyzerInput) })
                 for try await result in transcriber.results {
                     guard !TurnRunner.shared.isRunning else { continue } // Moryx is answering
+                    guard result.range.start >= sentThrough else { continue } // words already sent
+                    heardThrough = result.range.end
                     let text = String(result.text.characters)
                     if result.isFinal {
                         finalized += text
@@ -82,6 +91,7 @@ final class LiveTranscriber {
         pauseTask?.cancel()
         pauseTask = nil
         let request = pendingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        sentThrough = heardThrough
         finalized = ""
         pendingText = ""
         guard !request.isEmpty else { return }

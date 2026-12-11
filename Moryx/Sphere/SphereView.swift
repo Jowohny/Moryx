@@ -63,6 +63,7 @@ final class SphereAnimator {
         if starting { shownProgress = 0 }
         let target = warming ? min(max(progress, 0), 1) : 1
         shownProgress += min(max(target - shownProgress, 0) * (1 - exp(-dt * T.warmupEaseRate)), dt * T.warmupMaxRate)
+        if target - shownProgress < 1e-3 { shownProgress = target } // the ease alone never quite reaches 1
         let gathered = shownProgress
         let joined = reduceMotion ? lit.count
             : Int((T.warmupMinFraction + (1 - T.warmupMinFraction) * min(max(gathered, 0), 1)) * Double(lit.count))

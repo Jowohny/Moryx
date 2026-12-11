@@ -197,7 +197,6 @@ final class HarnessModel {
         // it's turned off (leaving the app keeps them).
         switch newPhase {
         case .entering:
-            FrameStats.shared.begin()
             BrainEngine.shared.turnOn()
             startMicIfBrainReady()
         case .exiting:
@@ -207,8 +206,7 @@ final class HarnessModel {
         case .resting:
             MicrophoneEngine.shared.stop()
             TurnRunner.shared.cancel()
-        case .active:
-            let r = FrameStats.shared.end()
+        case .active: break
         }
     }
 }
