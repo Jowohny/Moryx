@@ -2,12 +2,14 @@ import SwiftUI
 
 // MARK: - Tunables
 enum CaptionTunables {
+    /// Gap (pt) between the bottom of the sphere and the caption.
+    static let gapBelowSphere: CGFloat = 32
     static let fontSize: CGFloat = 17
     /// Height (pt) of one caption line; layout reserves lines × this.
     static let lineHeight: CGFloat = 23
     /// Lines shown normally, and when cards are showing.
-    static let maxLines = 2
-    static let compactMaxLines = 1
+    static let maxLines = 8
+    static let compactMaxLines = 5
     /// Side margins (pt).
     static let horizontalPadding: CGFloat = 32
     /// Your words: normal opacity, and while Moryx thinks.

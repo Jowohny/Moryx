@@ -52,7 +52,7 @@ struct HarnessView: View {
                         levelSource: currentLevel
                     )
                     let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1)
-                    let captionTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere
+                    let captionTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere + CaptionTunables.gapBelowSphere
                     let captionLines = model.cards.isEmpty ? CaptionTunables.maxLines : CaptionTunables.compactMaxLines
                     let stepsTop = captionTop + (model.caption == nil ? 0
                         : CGFloat(captionLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps)
@@ -151,6 +151,8 @@ struct HarnessView: View {
             withAnimation(.easeOut(duration: Tunables.hintFadeInDuration)) { showHint = true }
         }
         .contentShape(Rectangle())
+        // Tap anywhere to send what you've said without waiting for the pause.
+        .onTapGesture { if model.phase == .active { LiveTranscriber.shared.sendNow() } }
         // Hidden debug panel for testing states and the microphone.
         .onLongPressGesture(minimumDuration: Tunables.debugLongPressDuration) { showDebug = true }
         .sheet(isPresented: $showDebug) {

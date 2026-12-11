@@ -82,7 +82,12 @@ final class HarnessModel {
     func actionButtonPressed() {
         let fromOutside = UIApplication.shared.applicationState != .active
             || Date.now.timeIntervalSince(lastForegroundAt) < HarnessTimings.foregroundSettle
-        guard fromOutside else { return toggle() }
+        guard fromOutside else {
+            // Mid-sentence, the button sends what you've said; otherwise it turns Moryx off.
+            let unsent = !LiveTranscriber.shared.pendingText.trimmingCharacters(in: .whitespaces).isEmpty
+            if unsent && phase == .active && !TurnRunner.shared.isRunning { return LiveTranscriber.shared.sendNow() }
+            return toggle()
+        }
         isOn = true
         switch phase {
         case .resting: resumeIfOn()

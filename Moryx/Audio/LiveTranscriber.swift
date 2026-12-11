@@ -6,10 +6,13 @@ import Observation
 nonisolated enum TranscriberTunables {
     /// Show words before they're final (they may correct themselves as more audio arrives).
     static let showVolatileResults = true
+    /// No new words for this long ends your turn and sends it to Moryx.
+    static let pauseSeconds: Double = 1
 }
 
-/// On-device speech-to-text (SpeechAnalyzer). Runs while the mic runs and writes what you say
-/// into `HarnessModel.caption`.
+/// On-device speech-to-text (SpeechAnalyzer). Runs while the mic runs, writes what you say into
+/// `HarnessModel.caption`, and sends it to `TurnRunner` after a pause (or at once with `sendNow()`).
+/// While Moryx is answering, what it hears is ignored.
 @MainActor
 @Observable
 final class LiveTranscriber {
@@ -17,10 +20,13 @@ final class LiveTranscriber {
 
     /// True when on-device speech recognition couldn't start (no model for the language, download failed…).
     private(set) var isUnavailable = false
+    /// What you've said since the last turn was sent.
+    private(set) var pendingText = ""
 
     @ObservationIgnored private var analyzer: SpeechAnalyzer?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var finalized = ""
+    @ObservationIgnored private var pauseTask: Task<Void, Never>?
 
     /// Starts transcribing buffers the mic tap sends through `feed`.
     func start(feed: TapProcessor) {
@@ -54,13 +60,15 @@ final class LiveTranscriber {
 
                 tasks.append(Task.detached { await Self.convert(buffers, to: format, into: analyzerInput) })
                 for try await result in transcriber.results {
+                    guard !TurnRunner.shared.isRunning else { continue } // Moryx is answering
                     let text = String(result.text.characters)
                     if result.isFinal {
                         finalized += text
-                        show(finalized)
+                        pendingText = finalized
                     } else {
-                        show(finalized + text)
+                        pendingText = finalized + text
                     }
+                    show(pendingText)
                 }
             } catch {
                 if !Task.isCancelled { isUnavailable = true }
@@ -69,7 +77,21 @@ final class LiveTranscriber {
         })
     }
 
+    /// Ends your turn now: sends what you've said, if anything (tap or Action button, or after a pause).
+    func sendNow() {
+        pauseTask?.cancel()
+        pauseTask = nil
+        let request = pendingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        finalized = ""
+        pendingText = ""
+        guard !request.isEmpty else { return }
+        TurnRunner.shared.submit(request)
+    }
+
     func stop() {
+        pauseTask?.cancel()
+        pauseTask = nil
+        pendingText = ""
         tasks.forEach { $0.cancel() }
         tasks = []
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
@@ -81,6 +103,12 @@ final class LiveTranscriber {
         guard !trimmed.isEmpty, HarnessModel.shared.phase == .active || HarnessModel.shared.phase == .entering
         else { return }
         HarnessModel.shared.caption = Caption(speaker: .user, text: trimmed)
+        pauseTask?.cancel()
+        pauseTask = Task {
+            try? await Task.sleep(for: .seconds(TranscriberTunables.pauseSeconds))
+            guard !Task.isCancelled else { return }
+            sendNow()
+        }
     }
 
     /// Mic buffers (hardware format) → the analyzer's format.
