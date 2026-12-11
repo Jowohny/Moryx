@@ -7,8 +7,8 @@ enum WarmupTunables {
     static let barHeight: CGFloat = 2
     static let barTrackOpacity: Double = 0.15
     static let gap: CGFloat = 10
-    /// How quickly the bar follows the loading progress.
-    static let barAnimation = Animation.easeOut(duration: 0.25)
+    /// How the bar follows the loading progress (it arrives in bursts, so a long, soft ease).
+    static let barAnimation = Animation.easeInOut(duration: 0.9)
 }
 
 /// Under the sphere while the models load: a line of text and a thin progress bar.

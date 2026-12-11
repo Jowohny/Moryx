@@ -7,6 +7,10 @@ final class SphereAnimator {
     private(set) var weights = SphereWeights()
     private(set) var level: Double = 0
     private(set) var rotation: Double = 0
+    /// Each dot's thinking-orbit angle. While thinking it advances (easing in with the blend); afterwards each
+    /// dot eases to its nearest full turn, i.e. home, so it never turns more than half a lap back. (Computing
+    /// one angle as time × weight made the dots unwind every turn since launch as the weight faded.)
+    private(set) var orbit = [Double](repeating: 0, count: SphereTunables.dotCount)
     private(set) var t: Double = 0
     private(set) var pulse: Double = 0.5
     /// Current blended colour as RGB 0...1.
@@ -26,7 +30,25 @@ final class SphereAnimator {
     /// Warm-up: each dot's brightness 0...1. A dot fades in over `dotJoinDuration` once it joins.
     private(set) var lit = [Double](repeating: 1, count: SphereTunables.dotCount)
 
+    /// Advances the orbit angles; call after `step`.
+    func stepOrbit(factors: [Double], thinking: Bool, reduceMotion: Bool) {
+        typealias T = SphereTunables
+        let dt = lastDt
+        let home = thinking || reduceMotion ? 0 : 1 - exp(-dt * T.orbitHomeRate)
+        let advance = reduceMotion ? 0 : dt * T.orbitSpeed * weights.think
+        for i in orbit.indices {
+            var a = orbit[i] + advance * factors[i]
+            if home > 0 {
+                let target = (a / (2 * .pi)).rounded() * 2 * .pi
+                a += (target - a) * home * (1 - weights.think)
+                if abs(a - target) < 1e-4 { a = 0 } // home; reset so the angles never grow without bound
+            }
+            orbit[i] = a
+        }
+    }
+
     private var lastDt: Double = 0
+    private var shownProgress: Double = 1
     private var wasWarming = false
 
     /// `progress` 0...1 while the models load. Dots join in `joinRank` order and never fade back out during a
@@ -35,8 +57,13 @@ final class SphereAnimator {
         typealias T = SphereTunables
         let starting = warming && !wasWarming
         wasWarming = warming
-        let gathered = warming ? progress : 1
         let dt = lastDt
+        // Follow the real progress smoothly and no faster than `warmupMaxRate`: it arrives in bursts (the 8B is
+        // most of it), and when loading ends the remaining dots keep easing in instead of all appearing at once.
+        if starting { shownProgress = 0 }
+        let target = warming ? min(max(progress, 0), 1) : 1
+        shownProgress += min(max(target - shownProgress, 0) * (1 - exp(-dt * T.warmupEaseRate)), dt * T.warmupMaxRate)
+        let gathered = shownProgress
         let joined = reduceMotion ? lit.count
             : Int((T.warmupMinFraction + (1 - T.warmupMinFraction) * min(max(gathered, 0), 1)) * Double(lit.count))
         let rate = dt / T.dotJoinDuration
@@ -114,6 +141,8 @@ struct SphereView: View {
         typealias T = SphereTunables
         animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion,
                       compactTarget: !model.cards.isEmpty)
+        animator.stepOrbit(factors: geometry.orbitFactors, thinking: model.state == .thinking || model.state == .tool,
+                           reduceMotion: reduceMotion)
         animator.stepWarmup(warming: brain.phase == .loading, progress: brain.progress,
                             joinRank: geometry.joinRank, reduceMotion: reduceMotion)
 
@@ -142,6 +171,7 @@ struct SphereView: View {
         let dots = geometry.dots(
             t: reduceMotion ? 0 : animator.t,
             rotation: animator.rotation,
+            orbit: animator.orbit,
             weights: animator.weights,
             level: animator.level,
             pulse: animator.pulse,

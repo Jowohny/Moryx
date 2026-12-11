@@ -46,6 +46,8 @@ enum SphereTunables {
     static let orbitBandFrequency: Double = 9
     /// Number of speed reversals from pole to pole.
     static let orbitLatitudeFrequency: Double = 3
+    /// After thinking, how quickly each dot eases back to its home spot (higher = snappier).
+    static let orbitHomeRate: Double = 4
 
     // Thinking: pulse
     /// Pulse speed (radians per second).
@@ -99,6 +101,10 @@ enum SphereTunables {
     static let warmupMinFraction: Double = 0.15
     /// How long a dot takes to fade in once it joins (seconds).
     static let dotJoinDuration: Double = 0.35
+    /// The dots follow loading progress easing at this rate (higher = snappier)…
+    static let warmupEaseRate: Double = 3
+    /// …and never faster than this fraction of the sphere per second.
+    static let warmupMaxRate: Double = 0.5
 }
 
 // MARK: - Geometry
@@ -127,6 +133,8 @@ struct SphereGeometry {
     var count: Int { points.count }
     /// Each dot's place in the warm-up's joining order (a fixed shuffle, so dots join all over the sphere).
     let joinRank: [Int]
+    /// Each dot's orbit speed while thinking (bands near the poles and the equator turn opposite ways).
+    let orbitFactors: [Double]
 
     init(count: Int = SphereTunables.dotCount) {
         var rng = SplitMix64(seed: 0x4D6F7279)
@@ -145,17 +153,19 @@ struct SphereGeometry {
         }
         self.points = points
         joinRank = rank
+        orbitFactors = points.map { cos(SphereTunables.orbitLatitudeFrequency * $0.lat) }
     }
 
     /// Positions, sizes and opacities of every dot for one frame.
     /// - Parameters:
     ///   - t: animation time (seconds); frozen at 0 by the caller when Reduce Motion is on.
     ///   - rotation: accumulated Y rotation (radians).
+    ///   - orbit: each dot's thinking-orbit angle (radians), 0 = home.
     ///   - level: smoothed voice level 0...1.
     ///   - pulse: thinking pulse 0...1.
     ///   - entrance: 0 = all dots inside the island, 1 = fully formed sphere.
     ///   - lit: per-dot brightness 0...1 for the warm-up (nil = all lit).
-    func dots(t: Double, rotation: Double, weights w: SphereWeights, level: Double, pulse: Double,
+    func dots(t: Double, rotation: Double, orbit: [Double], weights w: SphereWeights, level: Double, pulse: Double,
               entrance: Double, center: CGPoint, radius: CGFloat, islandPoint: CGPoint,
               lit: [Double]? = nil) -> [DotSample] {
         typealias T = SphereTunables
@@ -172,8 +182,8 @@ struct SphereGeometry {
             var x = p.x, y = p.y, z = p.z
 
             // Thinking: Orbits — latitude bands shear at different speeds and breathe in/out.
-            if w.think > 0.002 {
-                let angle = t * T.orbitSpeed * cos(T.orbitLatitudeFrequency * p.lat) * w.think
+            if w.think > 0.002 || orbit[index] != 0 {
+                let angle = orbit[index]
                 let c = cos(angle), s = sin(angle)
                 let band = 1 + T.orbitBandDepth * w.think * sin(T.orbitBandFrequency * p.lat)
                 let nx = x * c - z * s, nz = x * s + z * c
