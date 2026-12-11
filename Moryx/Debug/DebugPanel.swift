@@ -23,6 +23,8 @@ struct DebugPanel: View {
     @State private var embedStatus = ""
     @State private var embedDetail = ""
     @State private var embedBusy = false
+    @State private var personality = Personality.shared
+    @State private var turns = TurnRunner.shared
 
     var body: some View {
         NavigationStack {
@@ -33,6 +35,35 @@ struct DebugPanel: View {
                     Button("Run sample plan") { model.runSamplePlan(failing: false) }
                     Button("Run failing plan") { model.runSamplePlan(failing: true) }
                     NavigationLink("Benchmark & gate") { BenchmarkView { dismiss() } }
+                }
+
+                Section {
+                    TextField("e.g. Warm and a little playful", text: $personality.text, axis: .vertical)
+                        .lineLimit(2...6)
+                    Picker("Thinking", selection: $personality.thinking) {
+                        ForEach(ThinkingSetting.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Personality")
+                } footer: {
+                    Text("Goes into the 8B's instructions. Quick thinks one level less than d1 decides, Thorough one more.")
+                }
+
+                if let t = turns.last {
+                    Section("Last turn") {
+                        Text(t.request).font(.footnote)
+                        if t.probabilities.count == 3 {
+                            row("Route", String(format: "answer %.0f%% · tools %.0f%% · think %.0f%%",
+                                                t.probabilities[0] * 100, t.probabilities[1] * 100,
+                                                t.probabilities[2] * 100))
+                        }
+                        row("Effort", "\(t.d1Effort) → \(t.effort)")
+                        row("Think tokens", "\(t.thinkTokens)")
+                        row("First token", String(format: "%.0f ms", t.ttftMs))
+                        row("Speed", String(format: "%.1f tok/s", t.tokensPerSecond))
+                        if let error = t.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                    }
                 }
 
                 Section("Models") {

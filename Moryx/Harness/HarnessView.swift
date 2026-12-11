@@ -131,7 +131,7 @@ struct HarnessView: View {
         }
         // Low on memory while in the background: free the models; they reload with the warm-up on return.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            BrainLog.note("memory warning (\(scenePhase == .background ? "background" : "foreground"))")
+            BrainEvents.note("memory warning (\(scenePhase == .background ? "background" : "foreground"))")
             if scenePhase == .background { brain.memoryWarningInBackground() }
         }
         // Cold launch: Moryx comes back on if it was left on.
