@@ -78,8 +78,11 @@ nonisolated enum D1Error: LocalizedError {
 actor D1Engine {
     static let shared = D1Engine()
 
-    /// Core ML functions in the package: (positions, option slots). Batch-of-8 functions aren't used.
-    private static let functions = [(64, 2), (128, 2), (256, 2), (128, 8), (256, 8)]
+    /// Core ML functions loaded from the package: (positions, option slots). The package also has (64, 2),
+    /// (128, 2), (256, 2), (128, 8) and batch-of-8 functions. Only one is loaded: from the Neural Engine's cache
+    /// (every launch after the first) each loaded function holds its own copy of the weights, so all five took
+    /// about 4.4 GB and left no room for the 8B (2026-12-10). (256, 8) fits every question Moryx asks.
+    private static let functions = [(256, 8)]
     private static let maxPositions = 256
 
     private var tokenizer: (any Tokenizer)?
@@ -127,8 +130,7 @@ actor D1Engine {
         let k = question.optionTexts.count
         guard k <= 8 else { throw D1Error.tooManyOptions(k) }
         let (tokens, markers) = try encode(state: state, question: question)
-        let slots = k <= 2 ? 2 : 8
-        guard let positions = Self.functions.first(where: { $0.1 == slots && $0.0 >= tokens.count })?.0 else {
+        guard let (positions, slots) = Self.functions.first(where: { $0.1 >= k && $0.0 >= tokens.count }) else {
             throw D1Error.tooLong(tokens.count)
         }
         let input = try MLDictionaryFeatureProvider(dictionary: [

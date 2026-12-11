@@ -41,11 +41,14 @@ final class BrainEngine {
     @ObservationIgnored private var backgroundTimer: Task<Void, Never>?
     @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
+    init() { BrainLog.note("launch") }
+
     func turnOn() {
         switch phase {
         case .unloaded, .failed: break
         case .loading, .ready: return
         }
+        BrainLog.note("turn on")
         phase = .loading
         progress = 0
         system2SkippedForMemory = false
@@ -57,6 +60,7 @@ final class BrainEngine {
     }
 
     func turnOff() {
+        BrainLog.note("turn off")
         let load = loadTask
         loadTask = nil
         load?.cancel()
@@ -69,17 +73,20 @@ final class BrainEngine {
             await previousUnload?.value
             await load?.value
             System2Engine.shared.unload()
+            BrainLog.note("8B unloaded")
         }
     }
 
     /// iOS is short on memory while Moryx is in the background: free the 8B now. Moryx stays on, so it loads
     /// again (with the warm-up) when the user comes back.
     func memoryWarningInBackground() {
+        BrainLog.note("memory warning in background")
         unloadThenEndBackgroundTime()
     }
 
     /// The app left the screen: free the models after `backgroundGrace`, or sooner if iOS ends the time.
     func enteredBackground() {
+        BrainLog.note("entered background")
         guard phase != .unloaded, backgroundTimer == nil else { return }
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Unload models") {
             Task { @MainActor in BrainEngine.shared.backgroundGraceEnded(expired: true) }
@@ -93,6 +100,7 @@ final class BrainEngine {
 
     /// Back on screen within the grace period: keep everything loaded.
     func enteredForeground() {
+        BrainLog.note("entered foreground")
         endBackgroundGrace()
     }
 
@@ -115,6 +123,7 @@ final class BrainEngine {
 
     /// The background task's time ran out (iOS needs it ended now) or our grace timer fired.
     private func backgroundGraceEnded(expired: Bool = false) {
+        BrainLog.note("background grace ended\(expired ? " (expired)" : "")")
         guard backgroundTimer != nil || backgroundTaskID != .invalid else { return }
         if expired {
             turnOff()
@@ -178,23 +187,28 @@ final class BrainEngine {
                 try await EmbedEngine.shared.load()
                 try Task.checkCancellation()
                 report(embed: 1)
+                BrainLog.note("tool finder loaded")
             }
             if loadD1 {
                 try await D1Engine.shared.load()
                 try Task.checkCancellation()
                 report(d1: 1)
+                BrainLog.note("d1 loaded")
             }
             system1Ready = loadD1 && loadEmbed
             if loadSystem2 {
                 let availableMB = Int(os_proc_available_memory() / 1_000_000)
+                BrainLog.note("loading 8B")
                 if availableMB >= Tunables.system2MinAvailableMB {
                     try await System2Engine.shared.load { value in
                         Task { @MainActor in BrainEngine.shared.report(system2: value) }
                     }
                     try Task.checkCancellation()
                     system2Ready = true
+                    BrainLog.note("8B loaded")
                 } else {
                     system2SkippedForMemory = true
+                    BrainLog.note("8B skipped for memory")
                 }
             }
             progress = 1
