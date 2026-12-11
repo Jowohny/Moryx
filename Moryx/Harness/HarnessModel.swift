@@ -196,8 +196,11 @@ final class HarnessModel {
             startMicIfBrainReady()
         case .exiting:
             MicrophoneEngine.shared.stop()
+            TurnRunner.shared.cancel()
             if !isOn { BrainEngine.shared.turnOff() }
-        case .resting: MicrophoneEngine.shared.stop()
+        case .resting:
+            MicrophoneEngine.shared.stop()
+            TurnRunner.shared.cancel()
         case .active: break
         }
     }

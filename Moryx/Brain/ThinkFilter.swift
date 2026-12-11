@@ -31,13 +31,20 @@ nonisolated struct ThinkFilter {
                 if pending.isEmpty { return visible }
                 dropLeadingSpace = false
             }
-            if let start = pending.range(of: Self.open) {
+            let start = pending.range(of: Self.open), stray = pending.range(of: Self.close)
+            if let stray, start.map({ stray.lowerBound < $0.lowerBound }) ?? true {
+                // A `</think>` with no opening tag: drop the tag itself.
+                visible += pending[..<stray.lowerBound]
+                pending = String(pending[stray.upperBound...])
+                continue
+            }
+            if let start {
                 visible += pending[..<start.lowerBound]
                 pending = String(pending[start.upperBound...])
                 inThink = true
                 continue
             }
-            let held = Self.heldLength(pending, tag: Self.open)
+            let held = max(Self.heldLength(pending, tag: Self.open), Self.heldLength(pending, tag: Self.close))
             visible += pending.dropLast(held)
             pending = String(pending.suffix(held))
             return visible

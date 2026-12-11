@@ -119,8 +119,10 @@ extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_ms
     for (size_t i = 0; i < inp.size(); ++i) batch.add(inp[i], (llama_pos) i, seq, i + 1 == inp.size());
     if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) return -3;
     llama_pos n_past = (llama_pos) inp.size();
-    // Reasoning cap: count tokens inside <think>…</think>; at the budget, feed "</think>" as if the model wrote it.
-    const std::vector<llama_token> think_close = common_tokenize(ctx, "</think>\n\n", false, true);
+    // Reasoning cap: count tokens inside <think>…</think>; at the budget, feed a closing line plus "</think>" as if
+    // the model wrote it. A bare "</think>" cut mid-thought made the model stop with no answer (2026-12-10).
+    const std::vector<llama_token> think_close =
+        common_tokenize(ctx, "\n\nI have enough to answer now.\n</think>\n\n", false, true);
     bool thinking = false;
     std::string recent; // last few pieces, to spot the tags even when they span tokens
     while (!stop) {

@@ -3,7 +3,9 @@ import Foundation
 // MARK: - Tunables
 private nonisolated enum Tunables {
     /// Reasoning tokens the 8B may spend before it must answer, per effort level.
-    static let lowThinkBudget = 0
+    /// 0 let the 8B reason untagged after the forced </think> when the system prompt has rules (2026-12-10),
+    /// so its reasoning leaked into the reply. 64 keeps the reasoning inside the tags.
+    static let lowThinkBudget = 64
     static let mediumThinkBudget = 192
     static let highThinkBudget = 768
     /// Tokens for the answer itself, on top of the reasoning budget.
