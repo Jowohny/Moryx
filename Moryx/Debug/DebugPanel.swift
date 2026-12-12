@@ -127,6 +127,16 @@ struct DebugPanel: View {
                     row("Level", db(mic.diagnostics.dbfs))
                     row("Peak", db(mic.diagnostics.peakDB))
                     row("Room noise", db(mic.diagnostics.noiseFloorDB))
+                    LabeledContent("Speech gate") {
+                        Text(db(mic.speechGateDB)).monospacedDigit()
+                    }
+                    Slider(value: Bindable(mic).speechGateDB, in: -70 ... -10, step: 1) {
+                        Text("Speech gate")
+                    } minimumValueLabel: {
+                        Text("-70").font(.caption2)
+                    } maximumValueLabel: {
+                        Text("-10").font(.caption2)
+                    }
                     row("Microphone", mic.diagnostics.portName)
                     row("Type", mic.diagnostics.portType)
                     row("Sample rate", mic.diagnostics.sampleRate > 0

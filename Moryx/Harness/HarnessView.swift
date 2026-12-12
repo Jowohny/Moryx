@@ -9,6 +9,9 @@ private enum Tunables {
     static let hintChevronSize: CGFloat = 22
     /// Gap (pt) between the hint and the bottom of the safe area (just above the home bar).
     static let hintBottomPadding: CGFloat = 16
+    // Mute toggle at the bottom of the open screen
+    static let muteBottomPadding: CGFloat = 8
+    static let muteOpacity: Double = 0.6
     /// Wait after the collapse before the hint fades in, and how long the fade takes.
     static let hintFadeInDelay: Double = 0.3
     static let hintFadeInDuration: Double = 0.4
@@ -97,6 +100,18 @@ struct HarnessView: View {
             }
 
             IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
+
+            if model.phase == .active {
+                Toggle(isOn: $model.micMuted) {
+                    Label(model.micMuted ? "Muted" : "Mic on", systemImage: model.micMuted ? "mic.slash" : "mic")
+                        .font(.footnote)
+                }
+                .fixedSize()
+                .opacity(Tunables.muteOpacity)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, Tunables.muteBottomPadding)
+                .transition(.opacity)
+            }
 
             if let r = gate.overlay { gateOverlay(r).transition(.opacity) }
         }

@@ -62,6 +62,13 @@ final class HarnessModel {
     var toolSteps: [ToolStep] = []
     /// Result cards shown under the tool steps. Non-empty = sphere moves up and shrinks.
     var cards: [ResultCard] = []
+    /// Mute (bottom of the screen): the mic stays off so nothing you or the room say interrupts a reply.
+    var micMuted = false {
+        didSet {
+            guard micMuted != oldValue else { return }
+            if micMuted { MicrophoneEngine.shared.stop() } else { startMicIfBrainReady() }
+        }
+    }
     /// Live caption under the sphere (your words, or Moryx's reply). nil = nothing to show.
     var caption: Caption?
 
@@ -182,7 +189,7 @@ final class HarnessModel {
 
     /// Starts the microphone once Moryx is open and the brain is ready. Called on open and when loading ends.
     func startMicIfBrainReady() {
-        guard phase == .entering || phase == .active, BrainEngine.shared.phase == .ready else { return }
+        guard phase == .entering || phase == .active, BrainEngine.shared.phase == .ready, !micMuted else { return }
         MicrophoneEngine.shared.requestStart()
     }
 

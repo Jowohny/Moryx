@@ -7,10 +7,16 @@ nonisolated enum MicTunables {
     static let preferredIOBufferDuration: Double = 0.005
     /// Frames per tap callback (the system may round this).
     static let tapBufferFrames: AVAudioFrameCount = 256
-    /// Volume (dBFS) treated as silence.
-    static let levelFloorDB: Double = -55
-    /// Volume (dBFS) treated as the loudest expected voice.
-    static let levelCeilDB: Double = -10
+    /// The sphere reacts only while the speech gate is open (exactly when speech-to-text hears you).
+    /// While open, its level runs from this many dB below the gate (quiet word endings in the hold)…
+    static let levelBelowGateDB: Double = 10
+    /// …to this many dB above it (fully loud).
+    static let levelAboveGateDB: Double = 10
+    /// Speech gate: audio quieter than this (dBFS) reaches speech-to-text as silence, so quieter background
+    /// talk isn't transcribed. Your voice near the phone reads about -30 to -10. Adjustable in the debug panel.
+    static let speechGateDB: Double = -40
+    /// How long the gate stays open after the last loud buffer, so word endings aren't cut off.
+    static let speechGateHoldSeconds: Double = 0.3
     /// iOS echo cancellation and noise suppression (needed later so Moryx doesn't hear itself).
     static let voiceProcessingEnabled = true
 }
@@ -36,10 +42,21 @@ final class MicrophoneEngine {
     private(set) var lastError: String?
     private(set) var diagnostics = MicDiagnostics()
     private(set) var recordState: RecordState = .idle
+    /// The speech gate's level (dBFS), tuned in the debug panel and kept between launches.
+    var speechGateDB = UserDefaults.standard.object(forKey: "mic.speechGateDB") as? Double ?? MicTunables.speechGateDB {
+        didSet {
+            UserDefaults.standard.set(speechGateDB, forKey: "mic.speechGateDB")
+            processor.setGate(speechGateDB)
+        }
+    }
 
     @ObservationIgnored private let engine = AVAudioEngine()
     @ObservationIgnored private let player = AVAudioPlayerNode()
-    @ObservationIgnored private lazy var processor = TapProcessor(level: level)
+    @ObservationIgnored private lazy var processor: TapProcessor = {
+        let p = TapProcessor(level: level)
+        p.setGate(speechGateDB)
+        return p
+    }()
     @ObservationIgnored private var recording: AVAudioPCMBuffer?
     @ObservationIgnored private var inputFormat: AVAudioFormat?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -250,10 +267,11 @@ final class MicrophoneEngine {
         { _ in Task { @MainActor in MicrophoneEngine.shared.playbackFinished() } }
     }
 
-    /// dBFS → 0...1 between the floor and ceiling.
-    nonisolated static func normalized(db: Double) -> Double {
-        let span = MicTunables.levelCeilDB - MicTunables.levelFloorDB
-        return min(max((db - MicTunables.levelFloorDB) / span, 0), 1)
+    /// dBFS → 0...1 around the speech gate: 0 when the gate is closed.
+    nonisolated static func normalized(db: Double, gateDB: Double, gateOpen: Bool) -> Double {
+        guard gateOpen else { return 0 }
+        let floor = gateDB - MicTunables.levelBelowGateDB
+        return min(max((db - floor) / (MicTunables.levelBelowGateDB + MicTunables.levelAboveGateDB), 0), 1)
     }
 
     /// RMS of the first channel in dBFS.

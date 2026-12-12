@@ -46,6 +46,8 @@ nonisolated final class TapProcessor: @unchecked Sendable {
         var noiseFloorDB: Double = 0
         var hasFloor = false
         var recording: AVAudioPCMBuffer?
+        var gateDB = MicTunables.speechGateDB
+        var gateOpenFor: Double = 0
     }
 
     let level: LevelBox
@@ -60,13 +62,24 @@ nonisolated final class TapProcessor: @unchecked Sendable {
         feed.withLock { old in old?.finish(); old = continuation }
     }
 
+    func setGate(_ db: Double) {
+        state.withLockUnchecked { $0.gateDB = db }
+    }
+
     /// Called on the audio thread for every buffer.
     func process(_ buffer: AVAudioPCMBuffer) {
-        // ponytail: copies (allocates) on the audio thread; move to a preallocated ring buffer if it glitches.
-        if let continuation = feed.withLock({ $0 }), let copy = Self.copy(buffer) { continuation.yield(PCMChunk(buffer: copy)) }
         let db = MicrophoneEngine.dbfs(of: buffer)
-        level.write(MicrophoneEngine.normalized(db: db))
         let dt = Double(buffer.frameLength) / max(buffer.format.sampleRate, 1)
+        // Speech gate: below the gate level (after a short hold) the transcriber hears silence, keeping its timing.
+        let (open, gateDB) = state.withLockUnchecked { s -> (Bool, Double) in
+            s.gateOpenFor = db >= s.gateDB ? MicTunables.speechGateHoldSeconds : s.gateOpenFor - dt
+            return (s.gateOpenFor > 0, s.gateDB)
+        }
+        // ponytail: copies (allocates) on the audio thread; move to a preallocated ring buffer if it glitches.
+        if let continuation = feed.withLock({ $0 }), let copy = Self.copy(buffer, silent: !open) {
+            continuation.yield(PCMChunk(buffer: copy))
+        }
+        level.write(MicrophoneEngine.normalized(db: db, gateDB: gateDB, gateOpen: open))
 
         state.withLockUnchecked { s in
             s.dbfs = db
@@ -87,14 +100,15 @@ nonisolated final class TapProcessor: @unchecked Sendable {
         }
     }
 
-    /// The tap reuses its buffer, so the transcriber gets its own copy.
-    private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    /// The tap reuses its buffer, so the transcriber gets its own copy (zeros when the gate is closed).
+    private static func copy(_ buffer: AVAudioPCMBuffer, silent: Bool = false) -> AVAudioPCMBuffer? {
         guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
         out.frameLength = buffer.frameLength
         let channels = Int(buffer.format.channelCount), frames = Int(buffer.frameLength)
         guard let src = buffer.floatChannelData, let dst = out.floatChannelData else { return nil }
         for c in 0..<(buffer.format.isInterleaved ? 1 : channels) {
-            dst[c].update(from: src[c], count: frames * (buffer.format.isInterleaved ? channels : 1))
+            let count = frames * (buffer.format.isInterleaved ? channels : 1)
+            if silent { dst[c].update(repeating: 0, count: count) } else { dst[c].update(from: src[c], count: count) }
         }
         return out
     }
@@ -119,7 +133,7 @@ nonisolated final class TapProcessor: @unchecked Sendable {
     }
 
     func reset() {
-        state.withLockUnchecked { $0 = State(recording: nil) }
+        state.withLockUnchecked { $0 = State(recording: nil, gateDB: $0.gateDB) }
     }
 
     private static func append(_ source: AVAudioPCMBuffer, to dest: AVAudioPCMBuffer) {
