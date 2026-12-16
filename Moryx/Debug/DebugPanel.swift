@@ -25,6 +25,29 @@ struct DebugPanel: View {
     @State private var embedBusy = false
     @State private var personality = Personality.shared
     @State private var turns = TurnRunner.shared
+    @State private var toolPermissions = ToolPermissions.shared
+
+    @ViewBuilder private var toolsSection: some View {
+        let families = ToolRegistry.families.sorted { $0.key < $1.key }
+        if !families.isEmpty {
+            Section("Tools") {
+                ForEach(families, id: \.key) { family, tools in
+                    Toggle(family, isOn: Binding(get: { toolPermissions.familyOn(family) },
+                                                 set: { toolPermissions.setFamily(family, on: $0) }))
+                    ForEach(tools, id: \.name) { tool in
+                        Picker(tool.name, selection: Binding(get: { toolPermissions.permission(tool) },
+                                                             set: { toolPermissions.set($0, for: tool) })) {
+                            Text("Off").tag(ToolPermission.off)
+                            Text("Ask first").tag(ToolPermission.askFirst)
+                            if tool.kind != .delete { Text("Allow").tag(ToolPermission.allow) }
+                        }
+                    }
+                }
+                Stepper("Max changes without asking: \(toolPermissions.maxChangesPerTurn)",
+                        value: $toolPermissions.maxChangesPerTurn, in: 1...10)
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -99,6 +122,8 @@ struct DebugPanel: View {
                     if !system2Reply.isEmpty { Text(system2Reply).font(.footnote) }
                 }
 
+                toolsSection
+
                 Section("State") {
                     Picker("State", selection: $model.state) {
                         ForEach(HarnessState.allCases) { Text($0.title).tag($0) }
@@ -127,15 +152,19 @@ struct DebugPanel: View {
                     row("Level", db(mic.diagnostics.dbfs))
                     row("Peak", db(mic.diagnostics.peakDB))
                     row("Room noise", db(mic.diagnostics.noiseFloorDB))
-                    LabeledContent("Speech gate") {
-                        Text(db(mic.speechGateDB)).monospacedDigit()
-                    }
-                    Slider(value: Bindable(mic).speechGateDB, in: -70 ... -10, step: 1) {
-                        Text("Speech gate")
-                    } minimumValueLabel: {
-                        Text("-70").font(.caption2)
-                    } maximumValueLabel: {
-                        Text("-10").font(.caption2)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        LabeledContent("Speech gate") {
+                            Text(db(mic.speechGateDB)).monospacedDigit()
+                        }
+                        Slider(value: Bindable(mic).speechGateDB, in: -70 ... -10, step: 1) {
+                        } minimumValueLabel: {
+                            Text("-70").font(.caption2)
+                        } maximumValueLabel: {
+                            Text("-10").font(.caption2)
+                        }
+                        Text("Slide left/right for higher/lower microphone sensitivity.").font(.caption2).opacity(0.6)
+                        Text("Recommended Volume Floor: -30 dBFS").font(.caption2).opacity(0.6)
                     }
                     row("Microphone", mic.diagnostics.portName)
                     row("Type", mic.diagnostics.portType)

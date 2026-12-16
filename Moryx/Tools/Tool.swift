@@ -1,0 +1,48 @@
+import Foundation
+
+/// What a tool does to the user's data. Decides its default permission.
+nonisolated enum ToolKind: String, Codable, Sendable { case read, change, delete }
+
+/// How much Moryx may do with a tool without asking. A delete tool can never be `.allow`.
+nonisolated enum ToolPermission: String, CaseIterable, Sendable { case off, askFirst, allow }
+
+/// One line on the confirm card, e.g. "Move “Dentist” Tue 3:00 PM → 4:00 PM (this event only)".
+nonisolated struct ChangeLine: Codable, Hashable, Sendable {
+    var text: String
+    var kind: ToolKind
+}
+
+/// What a tool's `prepare` returns: a finished read, or a change that waits for the gate to apply it.
+nonisolated enum Prepared: Sendable {
+    case result(json: String, card: ResultCard?)
+    /// `apply` performs the change and returns a JSON result.
+    case change(ChangeLine, apply: @Sendable () async throws -> String)
+}
+
+/// Its message goes back to the 8B.
+nonisolated enum ToolError: Error {
+    case badInput(String)
+    case failed(String)
+}
+
+nonisolated struct Tool: Sendable {
+    var name: String            // a JavaScript identifier
+    var family: String          // "Calendar"
+    var description: String
+    var signature: String       // calendar_list_events({start: string, end: string})
+    var kind: ToolKind
+    var stepSummary: String
+    var prepare: @Sendable (_ inputJSON: String) async throws -> Prepared
+}
+
+enum ToolRegistry {
+    /// Tools by family name. Task 2 adds Calendar.
+    static var families: [String: [Tool]] { [:] }
+
+    static func enabled(_ p: ToolPermissions) -> [Tool] { enabled(p, among: families.values.flatMap { $0 }) }
+
+    /// Family switched on and tool not `.off`.
+    static func enabled(_ p: ToolPermissions, among tools: [Tool]) -> [Tool] {
+        tools.filter { p.familyOn($0.family) && p.permission($0) != .off }
+    }
+}
