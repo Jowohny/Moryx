@@ -36,8 +36,8 @@ nonisolated struct Tool: Sendable {
 }
 
 enum ToolRegistry {
-    /// Tools by family name. Task 2 adds Calendar.
-    static var families: [String: [Tool]] { [:] }
+    /// Tools by family name.
+    static let families: [String: [Tool]] = ["Calendar": CalendarTools.all(store: CalendarStore())]
 
     static func enabled(_ p: ToolPermissions) -> [Tool] { enabled(p, among: families.values.flatMap { $0 }) }
 
