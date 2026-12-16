@@ -75,10 +75,9 @@ extern "C" void mx_free(mx_engine *e) {
     delete e;
 }
 
-static std::string chat_prompt(llama_model *model, const char *system, const char *user_msg) {
+static std::string chat_prompt(llama_model *model, const char **roles, const char **contents, int n_msgs) {
     std::vector<llama_chat_message> msgs;
-    if (system && *system) msgs.push_back({"system", system});
-    msgs.push_back({"user", user_msg});
+    for (int i = 0; i < n_msgs; ++i) msgs.push_back({roles[i], contents[i]});
     const char *tmpl = llama_model_chat_template(model, nullptr);
     std::vector<char> buf(4096);
     int n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
@@ -86,11 +85,20 @@ static std::string chat_prompt(llama_model *model, const char *system, const cha
         buf.resize((size_t) n);
         n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
     }
-    return n < 0 ? std::string(user_msg) : std::string(buf.data(), (size_t) n);
+    return n < 0 ? std::string(msgs.empty() ? "" : msgs.back().content) : std::string(buf.data(), (size_t) n);
 }
 
 extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_msg, int max_tokens, int think_budget,
                            mx_token_cb on_token, void *user, mx_stats *out) {
+    const char *roles[2], *contents[2];
+    int n = 0;
+    if (system && *system) { roles[n] = "system"; contents[n++] = system; }
+    roles[n] = "user"; contents[n++] = user_msg;
+    return mx_generate_chat(e, roles, contents, n, max_tokens, think_budget, on_token, user, out);
+}
+
+extern "C" int mx_generate_chat(mx_engine *e, const char **roles, const char **contents, int n_msgs, int max_tokens,
+                                int think_budget, mx_token_cb on_token, void *user, mx_stats *out) {
     if (!e) return -1;
     mx_stats stats{};
     const double t0 = now_ms();
@@ -101,7 +109,7 @@ extern "C" int mx_generate(mx_engine *e, const char *system, const char *user_ms
     llama_memory_clear(llama_get_memory(ctx), true);
 
     // The chat template already writes the start-of-text token.
-    std::vector<llama_token> inp = common_tokenize(ctx, chat_prompt(e->model, system, user_msg), false, true);
+    std::vector<llama_token> inp = common_tokenize(ctx, chat_prompt(e->model, roles, contents, n_msgs), false, true);
     stats.n_prompt = (int) inp.size();
     if (inp.empty() || (int) inp.size() >= (int) llama_n_ctx(ctx) - 4) return -2;
 

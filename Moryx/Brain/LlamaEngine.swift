@@ -11,6 +11,13 @@ nonisolated struct LlamaStats: Sendable {
     let tokensPerSecond: Double
 }
 
+/// One message of a conversation. Tool results go back as user messages starting "Result:" (no tool role).
+nonisolated struct ChatMessage: Sendable {
+    enum Role: String, Sendable { case system, user, assistant }
+    var role: Role
+    var content: String
+}
+
 nonisolated enum LlamaError: LocalizedError {
     case missingModel(String)
     case loadFailed(String)
@@ -89,6 +96,13 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
     /// Streams a greedy reply as text deltas. `thinkBudget` caps the reasoning (nil = no cap, 0 = none).
     func generate(system: String, user: String, maxTokens: Int,
                   thinkBudget: Int? = nil) -> AsyncThrowingStream<String, Error> {
+        generate(messages: (system.isEmpty ? [] : [ChatMessage(role: .system, content: system)])
+                 + [ChatMessage(role: .user, content: user)], maxTokens: maxTokens, thinkBudget: thinkBudget)
+    }
+
+    /// Same, for a whole conversation. The KV cache is cleared per call, so the full history is prefilled each time.
+    func generate(messages: [ChatMessage], maxTokens: Int,
+                  thinkBudget: Int? = nil) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             lock.withLock { cancelRequested = false }
             // Only a consumer that stops listening cancels; a normal finish must not, or its late callback
@@ -102,7 +116,11 @@ nonisolated final class LlamaEngine: @unchecked Sendable {
                                                           cancelled: { [self] in isCancelled }))
                 defer { box.release() }
                 var out = mx_stats()
-                let code = mx_generate(engine, system, user, Int32(maxTokens), Int32(thinkBudget ?? -1), { piece, user in
+                let roles = messages.map { strdup($0.role.rawValue) }, contents = messages.map { strdup($0.content) }
+                defer { roles.forEach { free($0) }; contents.forEach { free($0) } }
+                var rolePtrs = roles.map { UnsafePointer<CChar>($0) }, contentPtrs = contents.map { UnsafePointer<CChar>($0) }
+                let code = mx_generate_chat(engine, &rolePtrs, &contentPtrs, Int32(messages.count), Int32(maxTokens),
+                                            Int32(thinkBudget ?? -1), { piece, user in
                     let box = Unmanaged<TokenBox>.fromOpaque(user!).takeUnretainedValue()
                     box.append(piece!)
                     return !box.cancelled()
