@@ -59,6 +59,10 @@ struct CardCarousel: View {
         case .emailDraft(let data): EmailDraftCardView(card: data)
         case .weather(let data): WeatherCardView(card: data)
         case .list(let data): ListCardView(card: data)
+        case .confirm(let data):
+            ConfirmCardView(card: data,
+                            onConfirm: { Task { await PendingChanges.shared.confirm(data.id) } },
+                            onCancel: { PendingChanges.shared.cancel(data.id) })
         }
     }
 }

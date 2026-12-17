@@ -124,7 +124,7 @@ final class HarnessModel {
             let fresh = phase == .resting || progress < IslandTunables.freshOpenThreshold
             if fresh {
                 state = .listening
-                toolSteps = []; cards = []; caption = nil
+                clearResults()
             }
             setPhase(.entering, startProgress: fresh ? 0 : progress)
         case .entering, .active:
@@ -182,9 +182,15 @@ final class HarnessModel {
         case .entering: setPhase(.active)
         case .exiting:
             setPhase(.resting)
-            toolSteps = []; cards = []; caption = nil
+            clearResults()
         default: break
         }
+    }
+
+    /// Moryx closed or opened fresh: no steps, cards or caption, and waiting changes are dropped (never applied).
+    func clearResults() {
+        toolSteps = []; cards = []; caption = nil
+        PendingChanges.shared.dropAll()
     }
 
     /// Starts the microphone once Moryx is open and the brain is ready. Called on open and when loading ends.

@@ -31,7 +31,7 @@ nonisolated enum CalendarTools {
 
     private static func find(_ store: CalendarStore) -> Tool {
         Tool(name: "calendar_find_events", family: "Calendar",
-             description: "Find upcoming calendar events whose title, location or notes contain some text. Without dates it searches the next year.",
+             description: "Find upcoming calendar events whose title, location or notes contain a word, like a name. Without dates it searches the next year. Not for what is on a day: use calendar_list_events.",
              signature: "calendar_find_events({query: string, start?: string, end?: string})", kind: .read, stepSummary: "Searching your calendar") { input in
             let a = try args(input)
             guard let query = a["query"] as? String, !query.isEmpty else { throw ToolError.badInput("query") }

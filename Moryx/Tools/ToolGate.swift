@@ -4,11 +4,14 @@ import os
 nonisolated struct PendingChange: Sendable {
     var line: ChangeLine
     var apply: @Sendable () async throws -> String
+    /// The tool step showing this change, which waits until the confirm card resolves.
+    var stepID: UUID? = nil
 }
 
 nonisolated enum GateEvent: Sendable {
     case started(id: UUID, tool: Tool)
-    case finished(id: UUID, ok: Bool, card: ResultCard?)
+    /// `pending`: an Ask-first change now waits for the confirm card; it hasn't run.
+    case finished(id: UUID, ok: Bool, card: ResultCard?, pending: Bool = false)
 }
 
 /// Every tool call from the 8B goes through here. Reads run; Allow changes run up to the cap per turn;
@@ -43,8 +46,8 @@ nonisolated final class ToolGate: Sendable {
         guard permission != .off else { return Self.errorJSON("tool not available: \(name)") }
         let id = UUID()
         events(.started(id: id, tool: tool))
-        func finish(_ ok: Bool, _ json: String, card: ResultCard? = nil) -> String {
-            events(.finished(id: id, ok: ok, card: card))
+        func finish(_ ok: Bool, _ json: String, card: ResultCard? = nil, pending: Bool = false) -> String {
+            events(.finished(id: id, ok: ok, card: card, pending: pending))
             return json
         }
         // A cancelled call (Moryx closed) leaves no card, pending change or finished step.
@@ -76,9 +79,9 @@ nonisolated final class ToolGate: Sendable {
                         throw error
                     }
                 }
-                state.withLock { $0.pending.append(PendingChange(line: line, apply: apply)) }
+                state.withLock { $0.pending.append(PendingChange(line: line, apply: apply, stepID: id)) }
                 return finish(true, Self.json(["status": "pending", "change": line.text,
-                                               "note": "Waiting for the user to confirm."]))
+                                               "note": "Waiting for the user to confirm."]), pending: true)
             }
         } catch is CancellationError {
             return cancelled

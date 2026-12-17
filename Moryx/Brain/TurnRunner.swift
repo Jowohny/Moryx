@@ -1,13 +1,21 @@
 import Foundation
 import Observation
+import os
 
 // MARK: - Tunables
 private nonisolated enum Tunables {
     static let basePrompt = "You are Moryx, a voice assistant on the user's iPhone. "
         + "Reply in a few short spoken sentences, no markdown, no lists."
-    /// Until tools exist (sub-project 3), so the 8B says it can't instead of making things up.
-    static let noToolsLine = "You can't take actions on the phone or look up live or personal information yet "
-        + "(no calendar, messages, weather, web). If asked, say so briefly and offer what you can do instead."
+    /// Turns that aren't tools turns, so the 8B says it can't instead of making things up.
+    static let noToolsLine = "In this reply you can't take actions or look up live or personal information. "
+        + "If asked for that, say briefly you can't do it yet."
+    /// Captions after the confirm card is tapped (the 8B doesn't run again).
+    static let confirmedLine = "Done — your calendar is updated."
+    static let partialLine = "Some of those changes didn't go through."
+    static let cancelledLine = "Okay, I won't change anything."
+    /// A change's tool step while it waits for the confirm card, and once confirmed.
+    static let waitingStep = "Waiting for your OK"
+    static let confirmedStep = "Confirmed"
     static let notLoadedLine = "My full brain isn't loaded yet, so I can't answer that right now."
     static let errorLine = "Something went wrong — try again."
 }
@@ -24,6 +32,21 @@ nonisolated struct LastTurn: Sendable {
     var tokensPerSecond = 0.0
     var reply = ""
     var error: String?
+    var toolsTurn = false
+    /// Why it was or wasn't a tools turn: "d1", "match 0.64", "no tools match"…
+    var toolsReason = ""
+    /// Shortlisted tools with their scores, "calendar_list_events 0.62".
+    var shortlist: [String] = []
+    /// Code-mode generations.
+    var rounds = 0
+    /// Each tool call with its outcome, "calendar_list_events ✓".
+    var calls: [String] = []
+}
+
+/// What a tools turn hands the main actor, in order.
+private nonisolated enum TurnEvent: Sendable {
+    case gate(GateEvent)
+    case code(CodeModeEvent)
 }
 
 /// Runs one turn: d1 picks the effort, the 8B answers into Moryx's caption with its reasoning hidden.
@@ -33,6 +56,11 @@ nonisolated struct LastTurn: Sendable {
 final class TurnRunner {
     static let shared = TurnRunner()
     static let notLoadedLine = Tunables.notLoadedLine
+    static let confirmedLine = Tunables.confirmedLine
+    static let partialLine = Tunables.partialLine
+    static let cancelledLine = Tunables.cancelledLine
+    static let waitingStep = Tunables.waitingStep
+    static let confirmedStep = Tunables.confirmedStep
 
     private(set) var isRunning = false
     private(set) var last: LastTurn?
@@ -40,13 +68,21 @@ final class TurnRunner {
     private(set) var completedTurns = 0
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The running turn; tool events from any other (cancelled) turn are ignored.
+    @ObservationIgnored private var turnID: UUID?
 
     /// Starts a turn unless one is running or the request is blank.
     func submit(_ request: String) {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty, !isRunning else { return }
         isRunning = true
-        task = Task { await turn(request) }
+        // Each turn stands alone: the last turn's cards, steps and waiting changes go.
+        PendingChanges.shared.dropAll()
+        HarnessModel.shared.cards = []
+        HarnessModel.shared.toolSteps = []
+        let id = UUID()
+        turnID = id
+        task = Task { await turn(request, id: id) }
     }
 
     /// `submit`, then waits for the turn to end (self-tests).
@@ -55,20 +91,24 @@ final class TurnRunner {
         await task?.value
     }
 
-    /// Moryx closed or turned off: stop the reply and clear it.
+    /// Moryx closed or turned off: stop the reply and any code run, and clear them. A cancelled tool call never
+    /// finishes its step, so the steps are cleared rather than left running.
     /// Does nothing when no turn is running: cancelling the engine then would abort an 8B load in progress
     /// (leaving the app during the warm-up).
     func cancel() {
         guard isRunning else { return }
         task?.cancel()
         task = nil
+        turnID = nil
         System2Engine.shared.cancel()
         HarnessModel.shared.caption = nil
+        HarnessModel.shared.toolSteps = []
+        HarnessModel.shared.cards = []
         HarnessModel.shared.state = .listening
         isRunning = false
     }
 
-    private func turn(_ request: String) async {
+    private func turn(_ request: String, id: UUID) async {
         let model = HarnessModel.shared
         model.state = .thinking
         var record = LastTurn(request: request)
@@ -79,9 +119,28 @@ final class TurnRunner {
             record.effort = Personality.wantsThinking(request) ? .high : Personality.shared.thinking.adjust(decision.effort)
             try Task.checkCancellation()
 
+            var shortlist: Shortlist?
+            if BrainEngine.shared.system2Ready {
+                do {
+                    let found = try await ToolSearch.shared.shortlist(request, among: ToolRegistry.enabled(ToolPermissions.shared))
+                    let decision = ToolSearch.isToolsTurn(probabilities: record.probabilities, best: found.best,
+                                                          shortlistEmpty: found.tools.isEmpty)
+                    (record.toolsTurn, record.toolsReason) = decision
+                    record.shortlist = found.tools.map { String(format: "%@ %.2f", $0.name, found.scores[$0.name] ?? 0) }
+                    if decision.yes { shortlist = found }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    record.toolsReason = "tool search failed: \(error.localizedDescription)"
+                }
+                try Task.checkCancellation()
+            }
+
             if !BrainEngine.shared.system2Ready {
                 record.reply = Tunables.notLoadedLine
                 model.caption = Caption(speaker: .moryx, text: record.reply)
+            } else if let shortlist {
+                try await toolsTurn(request, shortlist: shortlist, id: id, record: &record)
             } else {
                 let engine = System2Engine.shared
                 var filter = ThinkFilter()
@@ -110,12 +169,100 @@ final class TurnRunner {
             record.error = error.localizedDescription
             model.caption = Caption(speaker: .moryx, text: Tunables.errorLine)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, turnID == id else { return }
         model.state = .listening
         last = record
         completedTurns += 1
         isRunning = false
         task = nil
+        turnID = nil
+    }
+
+    /// Code mode: the 8B writes JavaScript over the shortlisted tools, the gate runs each call, and steps, cards
+    /// and the caption follow along. Ask-first changes end up on one confirm card.
+    private func toolsTurn(_ request: String, shortlist: Shortlist, id: UUID, record: inout LastTurn) async throws {
+        let model = HarnessModel.shared, permissions = ToolPermissions.shared, engine = System2Engine.shared
+        let (stream, events) = AsyncStream.makeStream(of: TurnEvent.self)
+        defer { events.finish() }
+        let gate = ToolGate(tools: shortlist.tools,
+                            permissions: Dictionary(shortlist.tools.map { ($0.name, permissions.permission($0)) },
+                                                    uniquingKeysWith: { a, _ in a }),
+                            maxChangesPerTurn: permissions.maxChangesPerTurn,
+                            events: { events.yield(.gate($0)) })
+        // Applies events in order on the main actor, until this turn is cancelled. Returns the calls made.
+        let consumer = Task { () -> [String] in
+            var reply = "", names: [UUID: String] = [:], calls: [String] = []
+            for await event in stream {
+                guard turnID == id else { break }
+                switch event {
+                case .code(.round): reply = "" // the caption shows only the current round's words
+                case .code(.replyDelta(let delta)):
+                    reply += delta
+                    show(reply)
+                case .gate(.started(let step, let tool)):
+                    names[step] = tool.name
+                    model.toolSteps.append(ToolStep(id: step, summary: tool.stepSummary, status: .running))
+                case .gate(.finished(let step, let ok, let card, let pending)):
+                    if let i = model.toolSteps.firstIndex(where: { $0.id == step }) {
+                        // A waiting change hasn't run: not done until the confirm card says so.
+                        if pending { model.toolSteps[i].summary = Tunables.waitingStep }
+                        model.toolSteps[i].status = pending ? .upcoming : ok ? .done : .failed
+                    }
+                    if let card { model.cards.append(card) }
+                    calls.append("\(names[step] ?? "?") \(pending ? "waiting" : ok ? "✓" : "✗")")
+                }
+            }
+            return calls
+        }
+        // Round 1's stats (its first token and thinking), taken as round 2 starts.
+        let firstStats = OSAllocatedUnfairLock<LlamaStats?>(initialState: nil)
+        let result = try await CodeMode.run(
+            CodeModeRequest(request: request, baseSystem: basePrompt(), tools: shortlist.tools, effort: record.effort,
+                            now: .now, timeZone: .current),
+            call: { name, input in await gate.call(name, inputJSON: input) },
+            generate: { messages, maxTokens, thinkBudget in
+                let rounds = engine.generate(messages: messages, maxTokens: maxTokens, thinkBudget: thinkBudget)
+                // Passes the round through and notes its raw text (code included) for debugging tools.
+                return AsyncThrowingStream { continuation in
+                    let relay = Task {
+                        var text = ""
+                        do {
+                            for try await chunk in rounds { text += chunk; continuation.yield(chunk) }
+                            BrainEvents.note("code mode round: \(text)")
+                            continuation.finish()
+                        } catch { continuation.finish(throwing: error) }
+                    }
+                    continuation.onTermination = { _ in relay.cancel() }
+                }
+            },
+            events: { event in
+                if case .round(2) = event { firstStats.withLock { $0 = engine.lastStats } }
+                events.yield(.code(event))
+            })
+        events.finish()
+        record.calls = await consumer.value
+        try Task.checkCancellation()
+        guard turnID == id else { throw CancellationError() }
+
+        record.rounds = result.rounds
+        record.reply = result.reply
+        if let error = result.error {
+            record.error = error
+            model.caption = Caption(speaker: .moryx, text: Tunables.errorLine)
+        } else if result.reply.isEmpty {
+            record.error = "The 8B ended without an answer."
+            model.caption = Caption(speaker: .moryx, text: Tunables.errorLine)
+        } else {
+            show(result.reply)
+        }
+        if !gate.pending.isEmpty {
+            model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(gate.pending))))
+        }
+        if let s = firstStats.withLock({ $0 }) ?? engine.lastStats {
+            record.thinkTokens = s.thinkTokens
+            record.ttftMs = s.ttftMs
+            record.tokensPerSecond = s.tokensPerSecond
+        }
     }
 
     /// Shows the reply once it has visible text; the first words switch the sphere to speaking.
@@ -126,8 +273,11 @@ final class TurnRunner {
         HarnessModel.shared.caption = Caption(speaker: .moryx, text: text)
     }
 
-    private func systemPrompt() -> String {
+    private func systemPrompt() -> String { basePrompt() + "\n\n" + Tunables.noToolsLine }
+
+    /// The base prompt and the user's personality.
+    private func basePrompt() -> String {
         let personality = Personality.shared.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [Tunables.basePrompt, personality, Tunables.noToolsLine].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return [Tunables.basePrompt, personality].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }

@@ -89,6 +89,12 @@ struct DebugPanel: View {
                         row("Think tokens", "\(t.thinkTokens)")
                         row("First token", String(format: "%.0f ms", t.ttftMs))
                         row("Speed", String(format: "%.1f tok/s", t.tokensPerSecond))
+                        row("Tools turn", "\(t.toolsTurn ? "yes" : "no") (\(t.toolsReason))")
+                        if !t.shortlist.isEmpty { row("Shortlist", t.shortlist.joined(separator: "\n")) }
+                        if t.toolsTurn {
+                            row("Rounds", "\(t.rounds)")
+                            row("Calls", t.calls.isEmpty ? "none" : t.calls.joined(separator: "\n"))
+                        }
                         if let error = t.error { Text(error).foregroundStyle(.red).font(.footnote) }
                     }
                 }

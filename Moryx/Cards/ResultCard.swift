@@ -8,6 +8,7 @@ struct ResultCard: Identifiable, Codable, Hashable, Sendable {
         case emailDraft(EmailDraftCard)
         case weather(WeatherCard)
         case list(ListCard)
+        case confirm(ConfirmCard)
     }
 
     var id = UUID()
@@ -51,4 +52,18 @@ struct ListCard: Codable, Hashable, Sendable {
     }
     var title: String              // "Groceries"
     var items: [Item]
+}
+
+/// Changes waiting for the user's tap (Confirm all / Cancel). Nothing runs until Confirm all.
+nonisolated struct ConfirmCard: Codable, Hashable, Sendable {
+    struct Line: Codable, Hashable, Sendable {
+        enum Status: String, Codable, Hashable, Sendable { case waiting, done, failed }
+        var text: String           // "Add “Lunch with Sam” Tue 12:00–1:00 PM"
+        var kind: ToolKind
+        var status: Status
+    }
+    var id: UUID
+    var lines: [Line]
+    /// Confirmed or cancelled: the buttons hide.
+    var resolved: Bool
 }
