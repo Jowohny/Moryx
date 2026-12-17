@@ -34,7 +34,7 @@ nonisolated struct CodeModeResult: Sendable {
     var error: String?
 }
 
-/// The 8B writes JavaScript, the sandbox runs it with the shortlisted tools, the result goes back to the 8B, and
+/// The 8B writes JavaScript (or its native tool call, turned into JavaScript), the sandbox runs it with the shortlisted tools, the result goes back to the 8B, and
 /// after at most `maxRounds` rounds of code it answers. `call` and `generate` are injected by the caller.
 nonisolated enum CodeMode {
     /// Throws only CancellationError.
@@ -62,24 +62,30 @@ nonisolated enum CodeMode {
                 try Task.checkCancellation()
                 return CodeModeResult(reply: "", rounds: rounds, error: "generate failed: \(error)")
             }
-            let code = CodeBlock.extract(round.text)
-            // A fence with nothing usable in it: the caption guard already cut the round at the fence, so it isn't
-            // a whole answer either.
-            let hasFence = round.text.contains(CodeBlock.fence)
-            if code == nil, !hasFence {
+            let reply = CodeBlock.read(round.text)
+            if reply == .answer {
                 return CodeModeResult(reply: round.shown.trimmingCharacters(in: .whitespacesAndNewlines), rounds: rounds)
             }
             if rounds > Tunables.maxRounds {
                 return CodeModeResult(reply: round.shown.trimmingCharacters(in: .whitespacesAndNewlines), rounds: rounds,
                                       error: "still writing code after \(Tunables.maxRounds) rounds")
             }
-            guard let code else {
+            let json: String
+            switch reply {
+            case .code(let code, let echo):
+                json = try await Sandbox.run(code, tools: req.tools, call: call)
+                messages.append(ChatMessage(role: .assistant, content: echo))
+            case .unreadable(let reason):
+                // Never the answer: the 8B sees why and can call again.
+                json = CodeModePrompt.unreadableCall(reason)
+                messages.append(ChatMessage(role: .assistant, content: round.text))
+            case .answer, .garbled:
+                // A fence or marker with nothing usable: the caption guard already cut the round there, so it isn't
+                // a whole answer either.
                 messages.append(ChatMessage(role: .assistant, content: round.text))
                 messages.append(ChatMessage(role: .user, content: CodeModePrompt.answerNow))
                 continue
             }
-            let json = try await Sandbox.run(code, tools: req.tools, call: call)
-            messages.append(ChatMessage(role: .assistant, content: CodeModePrompt.codeMessage(code)))
             messages.append(ChatMessage(role: .user, content: CodeModePrompt.result(json, maxChars: Tunables.maxResultChars)))
             if rounds == Tunables.maxRounds {
                 messages.append(ChatMessage(role: .user, content: CodeModePrompt.answerNow))

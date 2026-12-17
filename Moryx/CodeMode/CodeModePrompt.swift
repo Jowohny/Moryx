@@ -3,11 +3,11 @@ import Foundation
 // MARK: - Tunables
 private nonisolated enum Tunables {
     static let clockIntro = "Now it is"
-    static let toolsIntro = "You can call these JavaScript functions:"
+    static let toolsIntro = "You can call these functions:"
     static let rules = """
         How to reply:
-        - If you need a function, reply with exactly one ```js code block and nothing else. Use await, and end the \
-        code with return <value>. Its value comes back to you as "Result: ...".
+        - If you need a function, call it with your tool call format, or write one ```js code block that uses \
+        await and ends with return <value>. Its value comes back to you as "Result: ...".
         - If you don't need a function, just answer.
         - Only the functions listed above exist. There is no fetch and there are no timers.
         - Do only what the user asked. Make no extra calls, changes or follow-up actions they didn't ask for.
@@ -18,6 +18,8 @@ private nonisolated enum Tunables {
         """
     static let resultPrefix = "Result: "
     static let truncatedMarker = "…(truncated)"
+    /// The result when the 8B's native tool call can't be read; the reason follows.
+    static let unreadablePrefix = "could not read tool call: "
     /// The last round, after `maxRounds` rounds of code.
     static let answerNow = "Answer now in plain words, no code."
 }
@@ -40,6 +42,13 @@ nonisolated enum CodeModePrompt {
     /// The user message carrying a run's result, cut to `maxChars` of JSON plus a marker.
     static func result(_ json: String, maxChars: Int) -> String {
         Tunables.resultPrefix + (json.count > maxChars ? json.prefix(maxChars) + Tunables.truncatedMarker : json)
+    }
+
+    /// The error result for a tool call that couldn't be read: `{"error":"could not read tool call: <reason>"}`.
+    static func unreadableCall(_ reason: String) -> String {
+        let data = try? JSONSerialization.data(withJSONObject: ["error": Tunables.unreadablePrefix + reason],
+                                               options: [.withoutEscapingSlashes])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? #"{"error":"could not read tool call"}"#
     }
 
     /// How the 8B's code is kept in the conversation.
