@@ -8,5 +8,7 @@
 	<!-- Always dark, including the launch screen, so opening Moryx never flashes white. -->
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>Moryx sets timers and alarms when you ask it to.</string>
 </dict>
 </plist>

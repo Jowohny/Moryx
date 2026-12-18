@@ -45,7 +45,8 @@ enum ToolRegistry {
     /// Tools by family name.
     static let families: [String: [Tool]] = ["Calendar": CalendarTools.all(store: CalendarStore()),
                                                    "Weather": WeatherTools.all(),
-                                                   "Reminders": RemindersTools.all(store: RemindersStore())]
+                                                   "Reminders": RemindersTools.all(store: RemindersStore()),
+                                                   "Alarms": AlarmsTools.all(store: AlarmsStore())]
 
     static func enabled(_ p: ToolPermissions) -> [Tool] { enabled(p, among: families.values.flatMap { $0 }) }
 
