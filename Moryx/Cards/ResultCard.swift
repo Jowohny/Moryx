@@ -26,9 +26,13 @@ struct CalendarCard: Codable, Hashable, Sendable {
 }
 
 struct EmailDraftCard: Codable, Hashable, Sendable {
-    var subject: String            // "Running late"
+    enum Channel: String, Codable, Hashable, Sendable { case email, message }
+    var subject: String            // "Running late" (empty for a text)
     var recipient: String          // "Sam Lee"
     var body: String
+    var channel: Channel = .email
+    /// Emails or phone numbers the compose sheet is filled with.
+    var addresses: [String] = []
 }
 
 struct WeatherCard: Codable, Hashable, Sendable {

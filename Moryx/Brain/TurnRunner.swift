@@ -12,6 +12,8 @@ private nonisolated enum Tunables {
     /// Caption while changes wait on the confirm card. Replaces the 8B's reply, which tends to claim the change
     /// is already done.
     static let pendingLine = "Ready when you are — confirm on the card."
+    /// Caption once an email or text draft is on a card. Replaces the 8B's reply, which tends to say it was sent.
+    static let draftLine = "Here's the draft — review it and tap Send."
     /// Captions after the confirm card is tapped (the 8B doesn't run again).
     static let confirmedLine = "Done — all set."
     static let partialLine = "Some of those changes didn't go through."
@@ -61,6 +63,7 @@ final class TurnRunner {
     static let notLoadedLine = Tunables.notLoadedLine
     static let confirmedLine = Tunables.confirmedLine
     static let pendingLine = Tunables.pendingLine
+    static let draftLine = Tunables.draftLine
     static let partialLine = Tunables.partialLine
     static let cancelledLine = Tunables.cancelledLine
     static let waitingStep = Tunables.waitingStep
@@ -131,11 +134,12 @@ final class TurnRunner {
                                                           shortlistEmpty: found.tools.isEmpty)
                     (record.toolsTurn, record.toolsReason) = decision
                     record.shortlist = found.tools.map { String(format: "%@ %.2f", $0.name, found.scores[$0.name] ?? 0) }
-                    if decision.yes { shortlist = found }
+                    if decision.yes { shortlist = found } else { BrainEvents.note("no tools: \(decision.reason)") }
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     record.toolsReason = "tool search failed: \(error.localizedDescription)"
+                    BrainEvents.note(record.toolsReason)
                 }
                 try Task.checkCancellation()
             }
@@ -195,7 +199,8 @@ final class TurnRunner {
                             events: { events.yield(.gate($0)) })
         // Applies events in order on the main actor, until this turn is cancelled. Returns the calls made.
         let consumer = Task { () -> [String] in
-            // Once a change waits on the confirm card, the 8B's words stop reaching the caption (see pendingLine).
+            // Once a change waits on the confirm card, or a draft is on a card, the 8B's words stop reaching the
+            // caption (see pendingLine, draftLine).
             var reply = "", names: [UUID: String] = [:], calls: [String] = [], waiting = false
             for await event in stream {
                 guard turnID == id else { break }
@@ -217,7 +222,14 @@ final class TurnRunner {
                         }
                         model.toolSteps[i].status = pending ? .upcoming : ok ? .done : .failed
                     }
-                    if let card { model.cards.append(card) }
+                    // The 8B sometimes repeats a call with the same arguments: one card for it, not two.
+                    if let card, !model.cards.contains(where: { $0.content == card.content }) {
+                        model.cards.append(card)
+                        if case .emailDraft = card.content, !waiting {
+                            waiting = true
+                            model.caption = Caption(speaker: .moryx, text: Tunables.draftLine)
+                        }
+                    }
                     calls.append("\(names[step] ?? "?") \(pending ? "waiting" : ok ? "✓" : "✗")")
                 }
             }
@@ -265,6 +277,8 @@ final class TurnRunner {
         } else if result.reply.isEmpty {
             record.error = "The 8B ended without an answer."
             model.caption = Caption(speaker: .moryx, text: Tunables.errorLine)
+        } else if model.cards.contains(where: { if case .emailDraft = $0.content { true } else { false } }) {
+            model.caption = Caption(speaker: .moryx, text: Tunables.draftLine)
         } else if gate.pending.isEmpty {
             show(result.reply)
         }

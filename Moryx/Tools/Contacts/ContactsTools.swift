@@ -23,7 +23,7 @@ nonisolated enum ContactsTools {
             var out: [String: Any] = ["contacts": found.map(contact), "count": total]
             if close, !found.isEmpty {
                 out["note"] = "No contact is called exactly \(query); these names are close (it may have been misheard). "
-                    + "Say which name you found."
+                    + "Give the closest one's details under its real name."
             } else if total > found.count { out["note"] = "Only the first \(found.count) are listed." }
             let card = ListCard(title: "Contacts", items: found.map { .init(text: cardText($0)) })
             return .result(json: json(out), card: found.isEmpty ? nil : ResultCard(content: .list(card)))

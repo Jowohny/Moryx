@@ -1,3 +1,4 @@
+import MessageUI
 import SwiftUI
 
 // MARK: - Tunables
@@ -8,25 +9,30 @@ private enum Tunables {
     static let bodyLineSpacing: CGFloat = 4
     /// White opacity of the body text.
     static let bodyOpacity: Double = 0.8
-    /// Gap between the Edit and Send buttons.
-    static let buttonSpacing: CGFloat = 10
 }
 
-/// Email draft result card: subject, recipient, body preview, and Edit / Send actions.
+/// Email or text draft card: subject (email only), recipient, body preview, and a button that opens the system
+/// compose sheet filled in. Nothing is sent until the user taps Send there.
 struct EmailDraftCardView: View {
     let card: EmailDraftCard
-    var onEdit: () -> Void = {}
-    var onSend: () -> Void = {}
+
+    @Environment(\.openURL) private var openURL
+    @State private var composing = false
+    @State private var sent = false
+
+    private var isEmail: Bool { card.channel == .email }
 
     var body: some View {
-        CardContainer(kind: "Email draft") {
-            Text(card.subject)
-                .font(CardTunables.headlineFont)
-                .foregroundStyle(.white)
+        CardContainer(kind: sent ? "Sent" : isEmail ? "Email draft" : "Message draft") {
+            if isEmail, !card.subject.isEmpty {
+                Text(card.subject)
+                    .font(CardTunables.headlineFont)
+                    .foregroundStyle(.white)
+            }
             Text("To \(card.recipient)")
                 .font(.system(size: Tunables.textSize))
                 .foregroundStyle(CardTunables.dimColor)
-            // A long body scrolls inside the card; the buttons stay pinned at the bottom.
+            // A long body scrolls inside the card; the button stays pinned at the bottom.
             ScrollView {
                 Text(card.body)
                     .font(.system(size: Tunables.textSize))
@@ -36,10 +42,75 @@ struct EmailDraftCardView: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            HStack(spacing: Tunables.buttonSpacing) {
-                Button("Edit", action: onEdit).buttonStyle(CardButtonStyle(kind: .ghost))
-                Button("Send", action: onSend).buttonStyle(CardButtonStyle(kind: .primary))
-            }
+            Button(isEmail ? "Review in Mail" : "Review in Messages", action: open)
+                .buttonStyle(CardButtonStyle(kind: .primary))
+                .disabled(sent)
+        }
+        .sheet(isPresented: $composing) {
+            ComposeSheet(card: card) { sent = $0 }.ignoresSafeArea()
+        }
+    }
+
+    /// The in-app compose sheet; without a Mail account or iMessage, the Mail or Messages app instead.
+    private func open() {
+        if isEmail ? MFMailComposeViewController.canSendMail() : MFMessageComposeViewController.canSendText() {
+            composing = true
+        } else if let url = fallbackURL {
+            openURL(url)
+        }
+    }
+
+    private var fallbackURL: URL? {
+        let to = card.addresses.joined(separator: ",")
+        var c = URLComponents()
+        c.scheme = isEmail ? "mailto" : "sms"
+        c.path = to
+        c.queryItems = isEmail ? [.init(name: "subject", value: card.subject), .init(name: "body", value: card.body)]
+            : [.init(name: "body", value: card.body)]
+        return c.url
+    }
+}
+
+/// Apple's Mail or Messages compose sheet, filled from the card. `done(true)` when the user sent it.
+private struct ComposeSheet: UIViewControllerRepresentable {
+    let card: EmailDraftCard
+    let done: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator { sent in done(sent); dismiss() } }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        switch card.channel {
+        case .email:
+            let vc = MFMailComposeViewController()
+            vc.mailComposeDelegate = context.coordinator
+            vc.setToRecipients(card.addresses)
+            vc.setSubject(card.subject)
+            vc.setMessageBody(card.body, isHTML: false)
+            return vc
+        case .message:
+            let vc = MFMessageComposeViewController()
+            vc.messageComposeDelegate = context.coordinator
+            vc.recipients = card.addresses
+            vc.body = card.body
+            return vc
+        }
+    }
+
+    func updateUIViewController(_ vc: UIViewController, context: Context) {}
+
+    final class Coordinator: NSObject, MFMailComposeViewControllerDelegate, MFMessageComposeViewControllerDelegate {
+        let finish: (Bool) -> Void
+        init(finish: @escaping (Bool) -> Void) { self.finish = finish }
+
+        func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult,
+                                   error: Error?) {
+            finish(result == .sent)
+        }
+
+        func messageComposeViewController(_ controller: MFMessageComposeViewController,
+                                          didFinishWith result: MessageComposeResult) {
+            finish(result == .sent)
         }
     }
 }
@@ -48,7 +119,8 @@ struct EmailDraftCardView: View {
     EmailDraftCardView(card: EmailDraftCard(
         subject: "Running late",
         recipient: "Sam Lee",
-        body: "Hey Sam — my review is running over, so I'll be about 15 minutes late to dinner. Order the gyoza without me."))
+        body: "Hey Sam — my review is running over, so I'll be about 15 minutes late to dinner. Order the gyoza without me.",
+        addresses: ["sam@example.com"]))
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)

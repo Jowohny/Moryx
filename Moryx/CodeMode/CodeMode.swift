@@ -62,7 +62,12 @@ nonisolated enum CodeMode {
                 try Task.checkCancellation()
                 return CodeModeResult(reply: "", rounds: rounds, error: "generate failed: \(error)")
             }
-            let reply = CodeBlock.read(round.text)
+            var reply = CodeBlock.read(round.text)
+            // The 8B sometimes writes a tool's arguments as bare JSON instead of calling it (after its thinking
+            // budget runs out): that's no answer, so it hears why and calls again.
+            if reply == .answer, isBareJSONObject(round.shown) {
+                reply = .unreadable("you wrote JSON arguments without calling a tool; call the tool, or answer in plain words")
+            }
             if reply == .answer {
                 return CodeModeResult(reply: round.shown.trimmingCharacters(in: .whitespacesAndNewlines), rounds: rounds)
             }
@@ -91,6 +96,12 @@ nonisolated enum CodeMode {
                 messages.append(ChatMessage(role: .user, content: CodeModePrompt.answerNow))
             }
         }
+    }
+
+    private static func isBareJSONObject(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("{"), t.hasSuffix("}") else { return false }
+        return (try? JSONSerialization.jsonObject(with: Data(t.utf8))) is [String: Any]
     }
 
     /// One generation: the visible text (reasoning removed) and what the caption guard let through.
