@@ -8,10 +8,18 @@ private nonisolated enum Tunables {
     static let maxCardEvents = 8
     /// `calendar_find_events` without an end looks this many days past its start.
     static let findDefaultDays = 365
+    /// A find whose word matches nothing lists the whole range instead, only up to this long.
+    static let maxFallbackSeconds: TimeInterval = 86_400
+    static let fallbackHeadline = "No match · all events then"
+    /// An event title shorter than this never matches as a whole word inside a find query.
+    static let minTitleMatchLength = 4
+    /// Told to the 8B when an empty-query find was cut to one day.
+    static let emptyQueryCapNote = "With an empty query only one day is listed; use calendar_list_events for longer."
 }
 
 /// The Calendar tool family: JSON in, JSON out, a card for lists.
 nonisolated enum CalendarTools {
+    static var fallbackHeadline: String { Tunables.fallbackHeadline }
     static func all(store: CalendarStore) -> [Tool] {
         [list(store), find(store), create(store), update(store), delete(store)]
     }
@@ -33,13 +41,34 @@ nonisolated enum CalendarTools {
         Tool(name: "calendar_find_events", family: "Calendar",
              description: "Find upcoming calendar events whose title, location or notes contain a word, like a name. Without dates it searches the next year. Not for what is on a day: use calendar_list_events.",
              signature: "calendar_find_events({query: string, start?: string, end?: string})", kind: .read, stepSummary: "Searching your calendar") { input in
-            let a = try args(input)
-            guard let query = a["query"] as? String, !query.isEmpty else { throw ToolError.badInput("query") }
+            var a = try args(input)
+            // An empty query with dates lists everything then: the 8B wrote {query:"", start, end} for "delete
+            // everything tomorrow morning" and got "bad input: query" (2026-12-17).
+            var query = (a["query"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !query.isEmpty || a["start"] != nil || a["end"] != nil else { throw ToolError.badInput("query") }
+            // The 8B also writes the day into the query ("meeting 2026-12-18 15:00"): that day becomes the range.
+            if a["start"] == nil, a["end"] == nil,
+               let day = query.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) {
+                guard date(String(query[day])) != nil else { throw ToolError.badInput("query has a date I can't read: \(query)") }
+                a["start"] = String(query[day]); a["end"] = String(query[day])
+                query = query.replacingOccurrences(of: #"\d{4}-\d{2}-\d{2}([T ]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?"#,
+                                                   with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            }
             let start = try optionalDate(a, "start") ?? .now
-            let end = try optionalDate(a, "end", endOfDay: true)
+            var end = try optionalDate(a, "end", endOfDay: true)
                 ?? Calendar.current.date(byAdding: .day, value: Tunables.findDefaultDays, to: start)!
             guard end > start else { throw ToolError.badInput("end must be after start") }
-            return try await result(store, from: start, to: end, query: query, day: dayLabel(start, end))
+            // An empty query lists one day at most, not a year of delete candidates (round 4 review).
+            var capped = false
+            if query.isEmpty, end.timeIntervalSince(start) > Tunables.maxFallbackSeconds {
+                end = start.addingTimeInterval(Tunables.maxFallbackSeconds)
+                capped = a["end"] != nil
+            }
+            // With dates, a word no event has ("the meeting tomorrow at 3") falls back to every event in that time:
+            // the 8B searched for "meeting" and found nothing to delete (2026-12-17).
+            let dated = (a["start"] != nil || a["end"] != nil) && end.timeIntervalSince(start) <= Tunables.maxFallbackSeconds
+            return try await result(store, from: start, to: end, query: query.isEmpty ? nil : query, fallback: dated,
+                                    day: dayLabel(start, end), extraNote: capped ? Tunables.emptyQueryCapNote : nil)
         }
     }
 
@@ -69,7 +98,8 @@ nonisolated enum CalendarTools {
              signature: "calendar_update_event({id: string, title?: string, start?: string, end?: string, location?: string, notes?: string})",
              kind: .change, stepSummary: "Changing your calendar") { input in
             let a = try args(input)
-            guard let id = a["id"] as? String, !id.isEmpty else { throw ToolError.badInput("id") }
+            guard let short = a["id"] as? String, !short.isEmpty else { throw ToolError.badInput("id") }
+            let id = try await store.fullID(short) // kept, so Confirm after the turn still finds the event
             let title = a["title"] as? String, location = a["location"] as? String, notes = a["notes"] as? String
             let start = try optionalDate(a, "start"), end = try optionalDate(a, "end", endOfDay: true)
             guard title != nil || location != nil || notes != nil || start != nil || end != nil else {
@@ -79,6 +109,19 @@ nonisolated enum CalendarTools {
             let newStart = start ?? old.start
             let newEnd = end ?? (start.map { old.end.addingTimeInterval($0.timeIntervalSince(old.start)) } ?? old.end)
             guard newEnd > newStart else { throw ToolError.badInput("end must be after start") }
+            // A change to what's already there is refused, so the 8B can fix it instead of putting a do-nothing
+            // line on the card (it "moved" events to Sunday at their current Friday times, 2026-12-17).
+            // A move to the same times is refused even with new notes ("Rescheduled to Sunday", toolmulti p2).
+            let timesSame = newStart == old.start && newEnd == old.end
+            let moveGoesNowhere = (start != nil || end != nil) && timesSame && (title == nil || title == old.title)
+            if moveGoesNowhere {
+                throw ToolError.badInput("nothing would change: “\(old.title)” is already at \(range(old.start, old.end, sep: "–")). "
+                                         + "To change only notes or location, leave out start and end.")
+            }
+            guard !timesSame || (title != nil && title != old.title)
+                    || (location != nil && location != old.location) || (notes != nil && notes != old.notes) else {
+                throw ToolError.badInput("nothing would change: that title, location or notes is already set on “\(old.title)”")
+            }
             let text: String
             if start != nil || end != nil {
                 text = "Move “\(old.title)” \(range(old.start, old.end, sep: "–")) → \(range(newStart, newEnd, sep: "–")) (this event only)"
@@ -101,7 +144,8 @@ nonisolated enum CalendarTools {
              description: "Delete one event (this occurrence only, if it repeats). id comes from a list or find result.",
              signature: "calendar_delete_event({id: string})", kind: .delete, stepSummary: "Deleting from your calendar") { input in
             let a = try args(input)
-            guard let id = a["id"] as? String, !id.isEmpty else { throw ToolError.badInput("id") }
+            guard let short = a["id"] as? String, !short.isEmpty else { throw ToolError.badInput("id") }
+            let id = try await store.fullID(short) // kept, so Confirm after the turn still finds the event
             let old = try await store.info(id: id)
             let line = ChangeLine(text: "Delete “\(old.title)” \(format("EEE h:mm a", old.start)) (this event only)", kind: .delete)
             return .change(line, apply: {
@@ -113,16 +157,36 @@ nonisolated enum CalendarTools {
 
     // MARK: Results
 
-    private static func result(_ store: CalendarStore, from: Date, to: Date, query: String?, day: String) async throws -> Prepared {
-        var found = try await store.infos(from: from, to: to)
+    private static func result(_ store: CalendarStore, from: Date, to: Date, query: String?, fallback: Bool = false,
+                               day: String, extraNote: String? = nil) async throws -> Prepared {
+        let all = try await store.infos(from: from, to: to)
+        var found = all, notes: [String] = extraNote.map { [$0] } ?? [], fellBack = false
         if let query {
-            found = found.filter { [$0.title, $0.location, $0.notes].contains { $0.localizedCaseInsensitiveContains(query) } }
+            found = all.filter { [$0.title, $0.location, $0.notes].contains { $0.localizedCaseInsensitiveContains(query) } }
+            // Several titles in one query ("Moryx Probe A Moryx Probe B"): each event whose title is in it. The 8B
+            // searched that way to move two events, found nothing and created copies instead (2026-12-17).
+            // Whole words, 4+ characters, and 2+ titles unless the search is dated: "Art" in "start party" or "Dan"
+            // in "abandon" must not become delete candidates for a year (round 4 review).
+            if found.isEmpty {
+                let named = all.filter { e in
+                    guard e.title.count >= Tunables.minTitleMatchLength else { return false }
+                    let word = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: e.title) + "(?![\\p{L}\\p{N}])"
+                    return query.range(of: word, options: [.regularExpression, .caseInsensitive]) != nil
+                }
+                if fallback || Set(named.map { $0.title.lowercased() }).count >= 2 { found = named }
+            }
+            if found.isEmpty && fallback && !all.isEmpty {
+                found = all
+                fellBack = true
+                notes.append("No event mentions “\(query)”; these are all the events in that time.")
+            }
         }
         let shown = Array(found.prefix(Tunables.maxEvents))
         var out: [String: Any] = ["events": shown.map(event), "count": found.count]
-        if found.count > shown.count { out["note"] = "Only the first \(shown.count) are listed." }
+        if found.count > shown.count { notes.append("Only the first \(shown.count) are listed.") }
+        if !notes.isEmpty { out["note"] = notes.joined(separator: " ") }
         let card = CalendarCard(
-            dayLabel: day, headline: found.isEmpty ? "No events" : found.count == 1 ? "1 event" : "\(found.count) events",
+            dayLabel: day, headline: fellBack ? Tunables.fallbackHeadline : found.isEmpty ? "No events" : found.count == 1 ? "1 event" : "\(found.count) events",
             events: found.prefix(Tunables.maxCardEvents).map {
                 CalendarCard.Event(title: $0.title, detail: ([$0.allDay ? "All day" : range($0.start, $0.end, sep: " – ", withDay: false)]
                                                               + ($0.location.isEmpty ? [] : [$0.location])).joined(separator: " · "))

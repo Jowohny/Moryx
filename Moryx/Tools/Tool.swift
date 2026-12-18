@@ -35,6 +35,12 @@ nonisolated struct Tool: Sendable {
     var prepare: @Sendable (_ inputJSON: String) async throws -> Prepared
 }
 
+/// The tool turn a call belongs to. `ToolGate` (one per turn) sets it around each call, so a tool can tell
+/// turns apart (the calendar's short event ids are valid only in the turn that handed them out).
+nonisolated enum ToolTurn {
+    @TaskLocal static var id: UUID?
+}
+
 enum ToolRegistry {
     /// Tools by family name.
     static let families: [String: [Tool]] = ["Calendar": CalendarTools.all(store: CalendarStore())]

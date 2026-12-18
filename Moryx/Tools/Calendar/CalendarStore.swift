@@ -6,11 +6,12 @@ private nonisolated enum Tunables {
     static let deniedMessage = "I don't have access to your calendar. You can turn it on in Settings › Privacy & Security › Calendars › Moryx."
     /// An occurrence is matched to its id by start time, within this many seconds.
     static let occurrenceToleranceSeconds = 1.0
+    static let unknownIDMessage = "No event with that id. List the events again to get a fresh id."
 }
 
 /// One calendar event, copied out of EventKit so it can cross actors.
 nonisolated struct EventInfo: Sendable {
-    var id: String          // "<eventIdentifier>|<occurrence start ISO>"
+    var id: String          // "e3": a short handle for "<eventIdentifier>|<occurrence start ISO>"
     var title: String
     var start: Date
     var end: Date
@@ -28,6 +29,13 @@ actor CalendarStore {
     private let access: (@Sendable () async -> Bool)?
     /// When set, creates go here (self-test fixtures).
     var testCalendar: EKCalendar?
+    /// Short ids handed to the 8B ("e1"), each standing for "<eventIdentifier>|<occurrence start ISO>" (about 90
+    /// characters). The 8B copied the long form badly: every update and delete failed with "bad input: id".
+    /// They're valid only in the tool turn that handed them out (`ToolTurn.id`), so a misremembered id from an
+    /// earlier turn can't hit some other event.
+    private var fullIDs: [String: String] = [:]
+    private var shortIDs: [String: String] = [:]
+    private var idsTurn: UUID?
 
     init(store: EKEventStore = .init(),
          access: (@Sendable () async -> Bool)? = nil) {
@@ -66,10 +74,10 @@ actor CalendarStore {
     }
 
     func infos(from: Date, to: Date) async throws -> [EventInfo] {
-        try await events(from: from, to: to).map(Self.info)
+        try await events(from: from, to: to).map(info)
     }
 
-    func info(id: String) async throws -> EventInfo { Self.info(try await occurrence(id)) }
+    func info(id: String) async throws -> EventInfo { info(try await occurrence(id)) }
 
     func create(title: String, start: Date, end: Date, location: String?, notes: String?) async throws -> EventInfo {
         try await ensureAccess()
@@ -84,7 +92,7 @@ actor CalendarStore {
         event.location = location
         event.notes = notes
         try store.save(event, span: .thisEvent)
-        return Self.info(event)
+        return info(event)
     }
 
     /// Changes this occurrence only. Moving the start keeps the length unless `end` is given.
@@ -98,7 +106,7 @@ actor CalendarStore {
         if let end { event.endDate = end } else if let start { event.endDate = oldEnd.addingTimeInterval(start.timeIntervalSince(oldStart)) }
         guard event.endDate > event.startDate else { throw ToolError.badInput("end must be after start") }
         try store.save(event, span: .thisEvent)
-        return Self.info(event)
+        return info(event)
     }
 
     func delete(id: String) async throws {
@@ -107,19 +115,42 @@ actor CalendarStore {
 
     private func occurrence(_ id: String) async throws -> EKEvent {
         try await ensureAccess()
-        let parts = id.split(separator: "|", maxSplits: 1).map(String.init)
+        let parts = try fullID(id).split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2, let at = CalendarTools.date(parts[1]) else { throw ToolError.badInput("id") }
         let slack = Tunables.occurrenceToleranceSeconds
         let predicate = store.predicateForEvents(withStart: at.addingTimeInterval(-slack), end: at.addingTimeInterval(slack), calendars: nil)
         let hit = store.events(matching: predicate).first {
             $0.eventIdentifier == parts[0] && abs($0.startDate.timeIntervalSince(at)) < slack
         }
-        guard let hit else { throw ToolError.failed("No event with that id. List the events again to get a fresh id.") }
+        guard let hit else { throw ToolError.failed(Tunables.unknownIDMessage) }
         return hit
     }
 
-    private static func info(_ e: EKEvent) -> EventInfo {
-        EventInfo(id: "\(e.eventIdentifier ?? "")|\(CalendarTools.iso(e.startDate))", title: e.title ?? "", start: e.startDate,
+    /// The long id behind a short one from this turn. A long id passes through: a change prepared in a turn keeps
+    /// it, so Confirm after the turn still reaches the event on its card.
+    func fullID(_ id: String) throws -> String {
+        syncTurn()
+        if id.contains("|") { return id }
+        guard let full = fullIDs[id] else { throw ToolError.failed(Tunables.unknownIDMessage) }
+        return full
+    }
+
+    /// A new turn starts the short ids again.
+    private func syncTurn() {
+        guard ToolTurn.id != idsTurn else { return }
+        idsTurn = ToolTurn.id
+        fullIDs = [:]
+        shortIDs = [:]
+    }
+
+    /// The event with a short id for this turn.
+    private func info(_ e: EKEvent) -> EventInfo {
+        syncTurn()
+        let full = "\(e.eventIdentifier ?? "")|\(CalendarTools.iso(e.startDate))"
+        let short = shortIDs[full] ?? "e\(shortIDs.count + 1)"
+        shortIDs[full] = short
+        fullIDs[short] = full
+        return EventInfo(id: short, title: e.title ?? "", start: e.startDate,
                   end: e.endDate, location: e.location ?? "", notes: e.notes ?? "", calendar: e.calendar?.title ?? "",
                   allDay: e.isAllDay, recurring: e.hasRecurrenceRules)
     }

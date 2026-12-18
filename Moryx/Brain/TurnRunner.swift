@@ -219,7 +219,11 @@ final class TurnRunner {
         let result = try await CodeMode.run(
             CodeModeRequest(request: request, baseSystem: basePrompt(), tools: shortlist.tools, effort: record.effort,
                             now: .now, timeZone: .current),
-            call: { name, input in await gate.call(name, inputJSON: input) },
+            call: { name, input in
+                let output = await gate.call(name, inputJSON: input)
+                BrainEvents.note("tool \(name)(\(input.prefix(400))) → \(output.prefix(400))")
+                return output
+            },
             generate: { messages, maxTokens, thinkBudget in
                 let rounds = engine.generate(messages: messages, maxTokens: maxTokens, thinkBudget: thinkBudget)
                 // Passes the round through and notes its raw text (code included) for debugging tools.

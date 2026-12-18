@@ -28,6 +28,8 @@ nonisolated final class ToolGate: Sendable {
     private let maxChangesPerTurn: Int
     private let events: @Sendable (GateEvent) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
+    /// Set as `ToolTurn.id` around each call: tools hand out ids valid for this turn only.
+    private let turn = UUID()
 
     init(tools: [Tool], permissions: [String: ToolPermission], maxChangesPerTurn: Int,
          events: @escaping @Sendable (GateEvent) -> Void) {
@@ -41,6 +43,10 @@ nonisolated final class ToolGate: Sendable {
     var cards: [ResultCard] { state.withLock { $0.cards } }
 
     func call(_ name: String, inputJSON: String) async -> String {
+        await ToolTurn.$id.withValue(turn) { await run(name, inputJSON: inputJSON) }
+    }
+
+    private func run(_ name: String, inputJSON: String) async -> String {
         guard let tool = tools[name] else { return Self.errorJSON("tool not available: \(name)") }
         let permission = permissions[name] ?? Self.defaultPermission(tool.kind)
         guard permission != .off else { return Self.errorJSON("tool not available: \(name)") }
