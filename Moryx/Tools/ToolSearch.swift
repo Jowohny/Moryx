@@ -43,6 +43,9 @@ actor ToolSearch {
     /// Description vectors by the text embedded; read from disk on first use, written back when one is added.
     private var cache: [String: [Float]]?
 
+    /// d1 this sure of a plain answer keeps a turn out of tools (also for tools carried over from the last turn).
+    nonisolated static let confidentAnswer = Tunables.confidentAnswer
+
     func shortlist(_ request: String, among tools: [Tool]) async throws -> Shortlist {
         let engine = EmbedEngine.shared
         var partVectors: [[Float]] = []

@@ -33,8 +33,8 @@ actor CalendarStore {
     var testCalendar: EKCalendar?
     /// Short ids handed to the 8B ("e1"), each standing for "<eventIdentifier>|<occurrence start ISO>" (about 90
     /// characters). The 8B copied the long form badly: every update and delete failed with "bad input: id".
-    /// They're valid only in the tool turn that handed them out (`ToolTurn.id`), so a misremembered id from an
-    /// earlier turn can't hit some other event.
+    /// They're valid only in the conversation that handed them out (`ToolTurn.id`), so a misremembered id from
+    /// an earlier conversation can't hit some other event.
     private var fullIDs: [String: String] = [:]
     private var shortIDs: [String: String] = [:]
     private var idsTurn: UUID?
@@ -100,6 +100,7 @@ actor CalendarStore {
     /// Changes this occurrence only. Moving the start keeps the length unless `end` is given.
     func update(id: String, title: String?, start: Date?, end: Date?, location: String?, notes: String?) async throws -> EventInfo {
         let event = try await occurrence(id)
+        let oldShort = shortIDs[try fullID(id)]
         let oldStart = event.startDate!, oldEnd = event.endDate!
         if let title { event.title = title }
         if let location { event.location = location }
@@ -108,6 +109,14 @@ actor CalendarStore {
         if let end { event.endDate = end } else if let start { event.endDate = oldEnd.addingTimeInterval(start.timeIntervalSince(oldStart)) }
         guard event.endDate > event.startDate else { throw ToolError.badInput("end must be after start") }
         try store.save(event, span: .thisEvent)
+        // A move changes the long id (it carries the start): the event keeps its short id, so "e1" from an earlier
+        // turn still reaches it.
+        if let oldShort, let old = fullIDs[oldShort] {
+            let new = "\(event.eventIdentifier ?? "")|\(CalendarTools.iso(event.startDate))"
+            shortIDs[old] = nil
+            shortIDs[new] = oldShort
+            fullIDs[oldShort] = new
+        }
         return info(event)
     }
 

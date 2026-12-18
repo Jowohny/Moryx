@@ -63,6 +63,10 @@ nonisolated struct LastTurn: Sendable {
     var shortlist: [String] = []
     /// Code-mode generations.
     var rounds = 0
+    /// Each tool call for conversation memory, `name(args) → result` cut short.
+    var toolLines: [String] = []
+    /// Tool families the calls used.
+    var families: [String] = []
     /// Each tool call with its outcome, "calendar_list_events ✓".
     var calls: [String] = []
     /// A conditional request's check: "met", "not met: <why>", or "" when there was none.
@@ -76,7 +80,7 @@ private nonisolated enum TurnEvent: Sendable {
 }
 
 /// Runs one turn: d1 picks the effort, the 8B answers into Moryx's caption with its reasoning hidden.
-/// Each turn stands alone (no earlier turns in the prompt).
+/// Earlier turns of this conversation reach the 8B through `ConversationMemory`'s block in the system prompt.
 @MainActor
 @Observable
 final class TurnRunner {
@@ -104,7 +108,8 @@ final class TurnRunner {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty, !isRunning else { return }
         isRunning = true
-        // Each turn stands alone: the last turn's cards, steps and waiting changes go.
+        // The last turn's cards, steps and waiting changes go (its words stay in conversation memory).
+        if !PendingChanges.shared.isEmpty { ConversationMemory.shared.setOutcome("not confirmed") }
         PendingChanges.shared.dropAll()
         HarnessModel.shared.cards = []
         HarnessModel.shared.toolSteps = []
@@ -150,9 +155,21 @@ final class TurnRunner {
             var shortlist: Shortlist?
             if BrainEngine.shared.system2Ready {
                 do {
-                    let found = try await ToolSearch.shared.shortlist(request, among: ToolRegistry.enabled(ToolPermissions.shared))
-                    let decision = ToolSearch.isToolsTurn(probabilities: record.probabilities, best: found.best,
+                    let enabled = ToolRegistry.enabled(ToolPermissions.shared)
+                    var found = try await ToolSearch.shared.shortlist(request, among: enabled)
+                    // A follow-up ("move it to 1") names no tool: the last tools turn's tools join the shortlist.
+                    let carried = Self.carriedTools(last: ConversationMemory.shared.lastToolsTurn, now: .now, enabled: enabled)
+                    let listed = Set(found.tools.map(\.name))
+                    found.tools += carried.filter { !listed.contains($0.name) }
+                    var decision = ToolSearch.isToolsTurn(probabilities: record.probabilities, best: found.best,
                                                           shortlistEmpty: found.tools.isEmpty)
+                    let sureAnswer = record.probabilities.count == 3 && record.probabilities[0] >= ToolSearch.confidentAnswer
+                    if !decision.yes, !carried.isEmpty, !sureAnswer {
+                        decision = (true, "carry-over " + Set(carried.map(\.family)).sorted().joined(separator: ", "))
+                    }
+                    // A follow-up: d1 saw a bare "Move it to 1." as small talk (low, 64 think tokens), too little to
+                    // read the earlier turns and work out what "it" is; the 8B ran out mid-thought or gave up.
+                    if decision.yes, !carried.isEmpty { record.effort = max(record.effort, .medium) }
                     (record.toolsTurn, record.toolsReason) = decision
                     record.shortlist = found.tools.map { String(format: "%@ %.2f", $0.name, found.scores[$0.name] ?? 0) }
                     if decision.yes { shortlist = found } else { BrainEvents.note("no tools: \(decision.reason)") }
@@ -201,6 +218,9 @@ final class TurnRunner {
         guard !Task.isCancelled, turnID == id else { return }
         model.state = .listening
         last = record
+        // What Moryx said is the caption (the pending and draft lines replace the 8B's words).
+        ConversationMemory.shared.record(MemoryTurn(date: .now, request: request, reply: model.caption?.text ?? record.reply,
+                                                    tools: record.toolLines, families: record.families, outcome: nil))
         completedTurns += 1
         isRunning = false
         task = nil
@@ -217,7 +237,7 @@ final class TurnRunner {
                             permissions: Dictionary(shortlist.tools.map { ($0.name, permissions.permission($0)) },
                                                     uniquingKeysWith: { a, _ in a }),
                             maxChangesPerTurn: permissions.maxChangesPerTurn,
-                            events: { events.yield(.gate($0)) })
+                            turn: ConversationMemory.shared.id, events: { events.yield(.gate($0)) })
         // Applies events in order on the main actor, until this turn is cancelled. Returns the calls made.
         let consumer = Task { () -> [String] in
             // Once a change waits on the confirm card, or a draft is on a card, the 8B's words stop reaching the
@@ -259,6 +279,7 @@ final class TurnRunner {
         // Round 1's stats (its first token and thinking), taken as round 2 starts.
         let firstStats = OSAllocatedUnfairLock<LlamaStats?>(initialState: nil)
         let findings = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let toolLines = OSAllocatedUnfairLock<[String]>(initialState: [])
         let result = try await CodeMode.run(
             CodeModeRequest(request: request, baseSystem: basePrompt(), tools: shortlist.tools, effort: record.effort,
                             now: .now, timeZone: .current),
@@ -266,6 +287,7 @@ final class TurnRunner {
                 let output = await gate.call(name, inputJSON: input)
                 BrainEvents.note("tool \(name)(\(input.prefix(400))) → \(output.prefix(400))")
                 findings.withLock { $0.append("\(name)(\(input)) → \(output.prefix(Tunables.conditionFindingChars))") }
+                toolLines.withLock { $0.append(ConversationMemory.toolLine(name, input: input, output: output)) }
                 return output
             },
             generate: { messages, maxTokens, thinkBudget in
@@ -289,6 +311,9 @@ final class TurnRunner {
             })
         events.finish()
         record.calls = await consumer.value
+        record.toolLines = toolLines.withLock { $0 }
+        let used = Set(record.toolLines.compactMap { $0.split(separator: "(", maxSplits: 1).first.map(String.init) })
+        record.families = Array(Set(shortlist.tools.filter { used.contains($0.name) }.map(\.family))).sorted()
         try Task.checkCancellation()
         guard turnID == id else { throw CancellationError() }
 
@@ -326,6 +351,12 @@ final class TurnRunner {
             record.ttftMs = s.ttftMs
             record.tokensPerSecond = s.tokensPerSecond
         }
+    }
+
+    /// The enabled tools of the last tools turn's families, while it is under `ConversationMemory.carryOverSeconds` old.
+    nonisolated static func carriedTools(last: MemoryTurn?, now: Date, enabled: [Tool]) -> [Tool] {
+        guard let last, now.timeIntervalSince(last.date) <= ConversationMemory.carryOverSeconds else { return [] }
+        return enabled.filter { last.families.contains($0.family) }
     }
 
     nonisolated static func isConditional(_ request: String) -> Bool {
@@ -379,9 +410,10 @@ final class TurnRunner {
 
     private func systemPrompt() -> String { basePrompt() + "\n\n" + Tunables.noToolsLine }
 
-    /// The base prompt and the user's personality.
+    /// The base prompt, the user's personality, and the earlier turns of this conversation.
     private func basePrompt() -> String {
         let personality = Personality.shared.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [Tunables.basePrompt, personality].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let memory = ConversationMemory.shared.block(now: .now, timeZone: .current)
+        return [Tunables.basePrompt, personality, memory].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }

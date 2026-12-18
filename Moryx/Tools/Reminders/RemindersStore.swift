@@ -29,7 +29,7 @@ actor RemindersStore {
     static let shared = RemindersStore()
 
     private let store = EKEventStore()
-    /// Short ids handed to the 8B ("r1"), valid only in the tool turn that handed them out (`ToolTurn.id`),
+    /// Short ids handed to the 8B ("r1"), valid only in the conversation that handed them out (`ToolTurn.id`),
     /// like the calendar's: the 8B copies long ids badly.
     private var fullIDs: [String: String] = [:]
     private var shortIDs: [String: String] = [:]

@@ -23,10 +23,13 @@ import Foundation
         guard let changes = batches.removeValue(forKey: id) else { return }
         update(id) { $0.resolved = true }
         var allDone = true
+        let conversation = ConversationMemory.shared.id
         for (index, change) in changes.enumerated() {
             var ok = true
             do {
-                let result = try await change.apply()
+                // Inside the conversation's id, so the store keeps its short ids (outside any, it resets them).
+                let result = try await ToolTurn.$id.withValue(conversation) { try await change.apply() }
+                ConversationMemory.shared.addResult(change: change.line.text, output: result)
                 if let card = await change.card?(result) { HarnessModel.shared.cards.append(card) }
             } catch { ok = false }
             allDone = allDone && ok
@@ -35,6 +38,7 @@ import Foundation
         }
         // Moryx closed or a new request started meanwhile: its card is gone, so leave the caption alone.
         guard update(id, { _ in }) else { return }
+        ConversationMemory.shared.setOutcome(allDone ? "confirmed" : "some failed")
         HarnessModel.shared.caption = Caption(speaker: .moryx, text: allDone ? TurnRunner.confirmedLine : TurnRunner.partialLine)
     }
 
@@ -44,6 +48,7 @@ import Foundation
         // Cancelled changes never ran: their waiting steps go (a failed step would read "Couldn't finish").
         let steps = Set(changes.compactMap(\.stepID))
         HarnessModel.shared.toolSteps.removeAll { steps.contains($0.id) }
+        ConversationMemory.shared.setOutcome("cancelled")
         HarnessModel.shared.caption = Caption(speaker: .moryx, text: TurnRunner.cancelledLine)
     }
 

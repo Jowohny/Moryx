@@ -30,11 +30,13 @@ nonisolated final class ToolGate: Sendable {
     private let maxChangesPerTurn: Int
     private let events: @Sendable (GateEvent) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
-    /// Set as `ToolTurn.id` around each call: tools hand out ids valid for this turn only.
-    private let turn = UUID()
+    /// Set as `ToolTurn.id` around each call: tools hand out ids valid while it stays the same. Turns pass the
+    /// conversation's id (`ConversationMemory.id`), so "e1" from one turn still works in the next.
+    private let turn: UUID
 
     init(tools: [Tool], permissions: [String: ToolPermission], maxChangesPerTurn: Int,
-         events: @escaping @Sendable (GateEvent) -> Void) {
+         turn: UUID = UUID(), events: @escaping @Sendable (GateEvent) -> Void) {
+        self.turn = turn
         self.tools = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         self.permissions = permissions
         self.maxChangesPerTurn = maxChangesPerTurn

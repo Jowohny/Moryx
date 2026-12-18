@@ -226,10 +226,12 @@ final class HarnessModel {
         }
     }
 
-    /// Moryx closed or opened fresh: no steps, cards or caption, and waiting changes are dropped (never applied).
+    /// Moryx closed or opened fresh: no steps, cards or caption, waiting changes are dropped (never applied), and
+    /// the conversation ends (its memory and short ids go).
     func clearResults() {
         toolSteps = []; cards = []; caption = nil; cardsHidden = false
         PendingChanges.shared.dropAll()
+        ConversationMemory.shared.clear()
     }
 
     /// Starts the microphone once Moryx is open and the brain is ready. Called on open and when loading ends.

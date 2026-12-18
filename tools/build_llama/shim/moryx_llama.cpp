@@ -1,3 +1,4 @@
+#include <cmath>
 // Greedy decoding on llama.cpp (tag b13024), built on its common/ helpers.
 #include "moryx_llama.h"
 
@@ -131,9 +132,15 @@ extern "C" int mx_generate_chat(mx_engine *e, const char **roles, const char **c
     // the model wrote it. A bare "</think>" cut mid-thought made the model stop with no answer (2026-12-10).
     const std::vector<llama_token> think_close =
         common_tokenize(ctx, "\n\nI have enough to answer now.\n</think>\n\n", false, true);
+    // After a forced close the model may open <think> again: already over budget, it was closed at once, again and
+    // again, until max_tokens ran out with no answer (2026-12-18, a follow-up with conversation memory). Once closed,
+    // the opening tag can't be sampled again.
+    const std::vector<llama_token> think_open = common_tokenize(ctx, "<think>", false, true);
+    bool closed_once = false;
     bool thinking = false;
     std::string recent; // last few pieces, to spot the tags even when they span tokens
     while (!stop) {
+        if (closed_once && think_open.size() == 1) llama_get_logits_ith(ctx, -1)[think_open[0]] = -INFINITY;
         llama_token id = common_sampler_sample(smpl.get(), ctx, -1);
         common_sampler_accept(smpl.get(), id, true);
         if (llama_vocab_is_eog(vocab, id)) break;
@@ -153,7 +160,7 @@ extern "C" int mx_generate_chat(mx_engine *e, const char **roles, const char **c
                 common_sampler_accept(smpl.get(), think_close[i], true);
                 on_token(common_token_to_piece(ctx, think_close[i]).c_str(), user);
             }
-            thinking = false; recent.clear();
+            thinking = false; recent.clear(); closed_once = true;
         } else {
             batch.add(id, n_past++, seq, true);
         }
