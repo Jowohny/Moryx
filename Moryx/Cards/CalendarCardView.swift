@@ -22,24 +22,29 @@ struct CalendarCardView: View {
             Text(card.headline)
                 .font(CardTunables.headlineFont)
                 .foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: Tunables.rowSpacing) {
-                ForEach(Array(card.events.enumerated()), id: \.offset) { index, event in
-                    HStack(spacing: Tunables.barGap) {
-                        Palette.glacier.opacity(index == 0 ? 1 : Tunables.laterBarOpacity)
-                            .frame(width: Tunables.barWidth)
-                        VStack(alignment: .leading) {
-                            Text(event.title)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text(event.detail)
-                                .font(CardTunables.detailFont)
-                                .foregroundStyle(CardTunables.dimColor)
+            // Long days scroll inside the card; the button stays pinned at the bottom.
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tunables.rowSpacing) {
+                    ForEach(Array(card.events.enumerated()), id: \.offset) { index, event in
+                        HStack(spacing: Tunables.barGap) {
+                            Palette.glacier.opacity(index == 0 ? 1 : Tunables.laterBarOpacity)
+                                .frame(width: Tunables.barWidth)
+                            VStack(alignment: .leading) {
+                                Text(event.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Text(event.detail)
+                                    .font(CardTunables.detailFont)
+                                    .foregroundStyle(CardTunables.dimColor)
+                            }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
             Button("Open Calendar", action: onOpenCalendar)
                 .buttonStyle(CardButtonStyle(kind: .ghost))
         }

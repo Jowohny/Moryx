@@ -16,7 +16,7 @@ private enum Tunables {
     static let fieldPlaceholder = "Type to Moryx…"
     static let fieldHeight: CGFloat = 36
     /// The field grows with what you type up to this many lines, then scrolls.
-    static let fieldMaxLines = 5
+    static let fieldMaxLines = 8
     /// Top/bottom padding (pt) around the text inside the field.
     static let fieldVerticalPadding: CGFloat = 8
     static let fieldCornerRadius: CGFloat = 18
@@ -45,16 +45,22 @@ enum HarnessLayout {
     static let bottomReserve: CGFloat = 34 + Tunables.muteBottomPadding + 31 + Tunables.fieldGapAboveMute
         + Tunables.fieldHeight + Tunables.cardsGapAboveField
 
-    /// Caption top: just under the sphere.
+    /// Caption top: just under the sphere at its loudest, so the voice swell never covers the words.
     static func captionTop(sphere: (center: CGPoint, radius: CGFloat)) -> CGFloat {
-        sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere + CaptionTunables.gapBelowSphere
+        sphere.center.y + sphere.radius * SphereTunables.voiceReach + CaptionTunables.gapBelowSphere
     }
 
-    /// Top of the card carousel (cards showing, so the caption uses its compact line count).
-    static func cardsTop(sphere: (center: CGPoint, radius: CGFloat), hasCaption: Bool) -> CGFloat {
-        let stepsTop = captionTop(sphere: sphere) + (hasCaption
-            ? CGFloat(CaptionTunables.compactMaxLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps
-            : 0)
+    /// Tool steps sit right under the caption's measured height (0 = no caption), capped at its line limit.
+    static func stepsTop(captionTop: CGFloat, captionHeight: CGFloat, compact: Bool) -> CGFloat {
+        guard captionHeight > 0 else { return captionTop }
+        let lines = compact ? CaptionTunables.compactMaxLines : CaptionTunables.maxLines
+        return captionTop + min(captionHeight, CGFloat(lines) * CaptionTunables.lineHeight)
+            + CardCarouselTunables.gapBelowSteps
+    }
+
+    /// Top of the card carousel (cards showing, so the caption is capped at its compact line count).
+    static func cardsTop(sphere: (center: CGPoint, radius: CGFloat), captionHeight: CGFloat) -> CGFloat {
+        let stepsTop = stepsTop(captionTop: captionTop(sphere: sphere), captionHeight: captionHeight, compact: true)
         let stepRows = CGFloat(ToolCarouselTunables.pastRows + 1 + ToolCarouselTunables.upcomingRows)
         return stepsTop + ToolCarouselTunables.rowHeight * stepRows + CardCarouselTunables.gapBelowSteps
     }
@@ -71,6 +77,8 @@ struct HarnessView: View {
     @State private var showHint = false
     @State private var runner = TurnRunner.shared
     @State private var typed = ""
+    /// Measured height of the caption, so the tool steps sit right under it.
+    @State private var captionHeight: CGFloat = 0
     @FocusState private var fieldFocused: Bool
     @AppStorage(SetupView.completedKey) private var hasCompletedSetup = false
 
@@ -97,12 +105,13 @@ struct HarnessView: View {
                     let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1,
                                                        typing: model.isTyping ? 1 : 0)
                     let captionTop = HarnessLayout.captionTop(sphere: sphere)
-                    let captionLines = model.cards.isEmpty ? CaptionTunables.maxLines : CaptionTunables.compactMaxLines
-                    let stepsTop = captionTop + (model.caption == nil ? 0
-                        : CGFloat(captionLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps)
+                    let shownCaptionHeight = model.caption == nil ? 0 : captionHeight
+                    let stepsTop = HarnessLayout.stepsTop(captionTop: captionTop, captionHeight: shownCaptionHeight,
+                                                          compact: !model.cards.isEmpty)
                     if model.phase == .active, let caption = model.caption {
                         CaptionView(caption: caption, state: model.state, compact: !model.cards.isEmpty)
                             .frame(width: proxy.size.width)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captionHeight = $0 }
                             .offset(y: captionTop)
                             .transition(.opacity)
                     }
@@ -125,7 +134,7 @@ struct HarnessView: View {
                             .transition(.opacity)
                     }
                     if model.phase == .active && !model.cards.isEmpty {
-                        let cardsTop = HarnessLayout.cardsTop(sphere: sphere, hasCaption: model.caption != nil)
+                        let cardsTop = HarnessLayout.cardsTop(sphere: sphere, captionHeight: shownCaptionHeight)
                         CardCarousel(cards: model.cards, width: proxy.size.width,
                                      height: CardCarouselTunables.fittedHeight(
                                         top: cardsTop, screenHeight: proxy.size.height, multiple: model.cards.count > 1))
@@ -139,6 +148,8 @@ struct HarnessView: View {
                 // Same pace as the sphere's own per-frame layout blend.
                 .animation(.smooth(duration: 0.6), value: model.cards.isEmpty)
                 .animation(.smooth(duration: 0.6), value: model.isTyping)
+                // Steps slide down smoothly as the reply adds caption lines.
+                .animation(.easeOut(duration: 0.2), value: captionHeight)
                 .ignoresSafeArea()
             }
 

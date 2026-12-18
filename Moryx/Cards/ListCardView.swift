@@ -40,20 +40,26 @@ struct ListCardView: View {
             Text("\(items.count) items")
                 .font(CardTunables.headlineFont)
                 .foregroundStyle(.white)
-            VStack(spacing: 0) {
-                ForEach(Array(items.prefix(Tunables.maxRows).enumerated()), id: \.element.id) { index, item in
-                    if index > 0 {
-                        Rectangle().fill(.white.opacity(Tunables.dividerOpacity)).frame(height: 1)
+            // Rows scroll inside the card when they don't fit.
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.prefix(Tunables.maxRows).enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Rectangle().fill(.white.opacity(Tunables.dividerOpacity)).frame(height: 1)
+                        }
+                        Button { toggle(item.id) } label: { row(item) }
+                            .buttonStyle(.plain)
                     }
-                    Button { toggle(item.id) } label: { row(item) }
-                        .buttonStyle(.plain)
+                }
+                if items.count > Tunables.maxRows {
+                    Text("+\(items.count - Tunables.maxRows) more")
+                        .font(CardTunables.detailFont)
+                        .foregroundStyle(CardTunables.dimColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if items.count > Tunables.maxRows {
-                Text("+\(items.count - Tunables.maxRows) more")
-                    .font(CardTunables.detailFont)
-                    .foregroundStyle(CardTunables.dimColor)
-            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 

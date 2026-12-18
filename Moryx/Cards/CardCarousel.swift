@@ -10,12 +10,24 @@ enum CardCarouselTunables {
     static let gapBelowSteps: CGFloat = 8
     static let dotSize: CGFloat = 6
     static let dotsTopPadding: CGFloat = 12
+    /// Cards shrink (never below this) when the full height would reach the text box at the bottom.
+    static let minCardHeight: CGFloat = 200
+
+    /// Card height that fits between `top` and the text box (`HarnessLayout.bottomReserve`), page dots included
+    /// when there's more than one card; between `minCardHeight` and `cardHeight`.
+    static func fittedHeight(top: CGFloat, screenHeight: CGFloat, multiple: Bool) -> CGFloat {
+        let dots = multiple ? dotsTopPadding + dotSize : 0
+        let room = screenHeight - HarnessLayout.bottomReserve - top - dots
+        return min(max(room, minCardHeight), cardHeight)
+    }
 }
 
 /// Horizontal, paging carousel of result cards, with page dots when there's more than one.
 struct CardCarousel: View {
     let cards: [ResultCard]
     let width: CGFloat
+    /// Card height: `CardCarouselTunables.fittedHeight` keeps the cards above the text box.
+    var height: CGFloat = CardCarouselTunables.cardHeight
 
     @State private var page: ResultCard.ID?
     private typealias T = CardCarouselTunables
@@ -27,7 +39,7 @@ struct CardCarousel: View {
                 LazyHStack(spacing: T.spacing) {
                     ForEach(cards) { card in
                         cardView(card)
-                            .frame(width: cardWidth, height: T.cardHeight)
+                            .frame(width: cardWidth, height: height)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
@@ -37,7 +49,7 @@ struct CardCarousel: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $page)
             .scrollIndicators(.hidden)
-            .frame(height: T.cardHeight)
+            .frame(height: height)
 
             if cards.count > 1 {
                 HStack(spacing: T.dotSize) {

@@ -30,6 +30,23 @@ enum SphereTunables {
         let scale = restScale * (1 - compact) + compactScale * compact
         return (CGPoint(x: size.width / 2, y: size.height * y), size.width * sphereRadiusWidthFraction * scale)
     }
+    /// How far below its centre the sphere reaches at full voice, in radii (swell, jitter and perspective
+    /// included). Things under the sphere start past this, so the voice reaction never covers them.
+    static let voiceReach: CGFloat = {
+        let scale = (1 + globalSwell) * (1 + listenSwell)
+        let ct = cos(tiltRadians), st = sin(tiltRadians)
+        var reach = 0.0
+        for i in 0...180 {
+            let lat = -Double.pi / 2 + Double.pi * Double(i) / 180
+            for j in 0..<72 {
+                let lon = 2 * Double.pi * Double(j) / 72
+                let y = sin(lat) * scale, z = cos(lat) * sin(lon) * scale
+                let ry = y * ct - z * st, rz = y * st + z * ct
+                reach = max(reach, -ry * cameraDistance / (cameraDistance - rz))
+            }
+        }
+        return CGFloat(reach)
+    }()
     /// Perspective camera distance (in sphere radii). Smaller = stronger perspective.
     static let cameraDistance: Double = 3
     /// Fixed forward tilt of the sphere (radians).

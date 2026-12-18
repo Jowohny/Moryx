@@ -2,8 +2,6 @@ import SwiftUI
 
 // MARK: - Tunables
 private enum Tunables {
-    /// Max lines of the draft body shown before truncating.
-    static let bodyLineLimit = 5
     /// Font size for the recipient and body text.
     static let textSize: CGFloat = 14
     /// Extra spacing between wrapped body lines.
@@ -28,12 +26,16 @@ struct EmailDraftCardView: View {
             Text("To \(card.recipient)")
                 .font(.system(size: Tunables.textSize))
                 .foregroundStyle(CardTunables.dimColor)
-            Text(card.body)
-                .font(.system(size: Tunables.textSize))
-                .foregroundStyle(.white.opacity(Tunables.bodyOpacity))
-                .lineSpacing(Tunables.bodyLineSpacing)
-                .lineLimit(Tunables.bodyLineLimit)
-            Spacer(minLength: 0)
+            // A long body scrolls inside the card; the buttons stay pinned at the bottom.
+            ScrollView {
+                Text(card.body)
+                    .font(.system(size: Tunables.textSize))
+                    .foregroundStyle(.white.opacity(Tunables.bodyOpacity))
+                    .lineSpacing(Tunables.bodyLineSpacing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
             HStack(spacing: Tunables.buttonSpacing) {
                 Button("Edit", action: onEdit).buttonStyle(CardButtonStyle(kind: .ghost))
                 Button("Send", action: onSend).buttonStyle(CardButtonStyle(kind: .primary))

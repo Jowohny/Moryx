@@ -2,8 +2,6 @@ import SwiftUI
 
 // MARK: - Tunables
 enum ToolCarouselTunables {
-    /// Gap (pt) between the bottom of the sphere and the carousel.
-    static let gapBelowSphere: CGFloat = 32
     static let rowHeight: CGFloat = 30
     /// Finished steps kept visible above the current one.
     static let pastRows = 1
