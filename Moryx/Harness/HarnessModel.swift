@@ -69,8 +69,41 @@ final class HarnessModel {
             if micMuted { MicrophoneEngine.shared.stop() } else { startMicIfBrainReady() }
         }
     }
+    /// The text box has focus: the mic stops so speech in the room can't send a second request while you type
+    /// (anything half-heard is dropped), and comes back afterwards unless muted.
+    var isTyping = false {
+        didSet {
+            guard isTyping != oldValue else { return }
+            if isTyping { MicrophoneEngine.shared.stop() } else { startMicIfBrainReady() }
+        }
+    }
     /// Live caption under the sphere (your words, or Moryx's reply). nil = nothing to show.
     var caption: Caption?
+
+    /// A tap anywhere on the open screen: while typing it just puts the keyboard away (the text stays, nothing
+    /// is sent); otherwise it ends your spoken turn now.
+    func screenTapped() {
+        if isTyping { isTyping = false } else if phase == .active { LiveTranscriber.shared.sendNow() }
+    }
+
+    /// The multiline text box changed. Return types a newline there, so a newline means "send": the text box
+    /// gets back "" when it was sent, or the text without newlines when it couldn't be (blank, or Moryx busy).
+    func typedChanged(_ text: String) -> String {
+        guard text.contains(where: \.isNewline) else { return text }
+        let flat = text.filter { !$0.isNewline }
+        return sendTyped(flat) ? "" : flat
+    }
+
+    /// Sends typed text as your turn, exactly like a spoken one. False (and nothing changes) when it's blank or
+    /// Moryx is still answering, which speech can't interrupt either.
+    @discardableResult
+    func sendTyped(_ text: String) -> Bool {
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty, !TurnRunner.shared.isRunning else { return false }
+        caption = Caption(speaker: .user, text: request)
+        TurnRunner.shared.submit(request)
+        return true
+    }
 
     /// Action button: open when resting, close when open or opening.
     /// Moryx stays on across app switches and relaunches until the Action button turns it off.
@@ -195,7 +228,8 @@ final class HarnessModel {
 
     /// Starts the microphone once Moryx is open and the brain is ready. Called on open and when loading ends.
     func startMicIfBrainReady() {
-        guard phase == .entering || phase == .active, BrainEngine.shared.phase == .ready, !micMuted else { return }
+        guard phase == .entering || phase == .active, BrainEngine.shared.phase == .ready, !micMuted, !isTyping
+        else { return }
         MicrophoneEngine.shared.requestStart()
     }
 
@@ -213,10 +247,12 @@ final class HarnessModel {
             BrainEngine.shared.turnOn()
             startMicIfBrainReady()
         case .exiting:
+            isTyping = false // its restart is a no-op now: the phase is no longer open
             MicrophoneEngine.shared.stop()
             TurnRunner.shared.cancel()
             if !isOn { BrainEngine.shared.turnOff() }
         case .resting:
+            isTyping = false
             MicrophoneEngine.shared.stop()
             TurnRunner.shared.cancel()
         case .active: break

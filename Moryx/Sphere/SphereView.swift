@@ -26,6 +26,8 @@ final class SphereAnimator {
 
     /// 0 = normal layout, 1 = compact (moved up and shrunk for cards). Eased per frame.
     private(set) var compact: Double = 0
+    /// 0 = normal, 1 = lifted for the keyboard while typing. Eased per frame.
+    private(set) var typing: Double = 0
 
     /// Warm-up: each dot's brightness 0...1. A dot fades in over `dotJoinDuration` once it joins.
     private(set) var lit = [Double](repeating: 1, count: SphereTunables.dotCount)
@@ -73,7 +75,8 @@ final class SphereAnimator {
         }
     }
 
-    func step(now: Date, target: HarnessState, rawLevel: Double, reduceMotion: Bool, compactTarget: Bool) {
+    func step(now: Date, target: HarnessState, rawLevel: Double, reduceMotion: Bool, compactTarget: Bool,
+              typingTarget: Bool) {
         typealias T = SphereTunables
         let dt = min(lastFrame.map { now.timeIntervalSince($0) } ?? 0, 0.05)
         lastFrame = now
@@ -94,6 +97,7 @@ final class SphereAnimator {
         weights.think += ((thinking ? 1 : 0) - weights.think) * blend
         weights.speak += ((target == .speaking ? 1 : 0) - weights.speak) * blend
         compact += ((compactTarget ? 1 : 0) - compact) * blend
+        typing += ((typingTarget ? 1 : 0) - typing) * blend
 
         // Fast attack, slow release, so the sphere jumps with your voice and settles gently.
         let input = thinking ? rawLevel * T.thinkingLevelDamping : rawLevel
@@ -141,13 +145,13 @@ struct SphereView: View {
     private func draw(in context: inout GraphicsContext, size: CGSize, now: Date) {
         typealias T = SphereTunables
         animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion,
-                      compactTarget: !model.cards.isEmpty)
+                      compactTarget: !model.cards.isEmpty, typingTarget: model.isTyping)
         animator.stepOrbit(factors: geometry.orbitFactors, thinking: model.state == .thinking || model.state == .tool,
                            reduceMotion: reduceMotion)
         animator.stepWarmup(warming: brain.phase == .loading, progress: brain.progress,
                             joinRank: geometry.joinRank, reduceMotion: reduceMotion)
 
-        let (center, radius) = T.layout(in: size, compact: animator.compact)
+        let (center, radius) = T.layout(in: size, compact: animator.compact, typing: animator.typing)
         let rgb = animator.rgb
         let color = Color(.sRGB, red: rgb.x, green: rgb.y, blue: rgb.z)
         let progress = model.entranceProgress(at: now)

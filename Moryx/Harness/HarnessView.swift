@@ -12,6 +12,22 @@ private enum Tunables {
     // Mute toggle at the bottom of the open screen
     static let muteBottomPadding: CGFloat = 8
     static let muteOpacity: Double = 0.6
+    // Text box (type instead of speak), just above the mute toggle; rides above the keyboard when focused
+    static let fieldPlaceholder = "Type to Moryx…"
+    static let fieldHeight: CGFloat = 36
+    /// The field grows with what you type up to this many lines, then scrolls.
+    static let fieldMaxLines = 5
+    /// Top/bottom padding (pt) around the text inside the field.
+    static let fieldVerticalPadding: CGFloat = 8
+    static let fieldCornerRadius: CGFloat = 18
+    static let fieldHorizontalPadding: CGFloat = 14
+    static let fieldGapAboveMute: CGFloat = 10
+    static let fieldBackgroundOpacity: Double = 0.1
+    static let fieldSendSize: CGFloat = 26
+    /// Gap (pt) between the focused field and the keyboard.
+    static let fieldKeyboardGap: CGFloat = 8
+    /// Gap (pt) between the bottom of the cards (or their page dots) and the text box.
+    static let cardsGapAboveField: CGFloat = 8
     /// Wait after the collapse before the hint fades in, and how long the fade takes.
     static let hintFadeInDelay: Double = 0.3
     static let hintFadeInDuration: Double = 0.4
@@ -23,6 +39,27 @@ private enum Tunables {
     static let debugLongPressDuration: Double = 0.6
 }
 
+/// Where things stack under the sphere: shared by the screen and the card-height fit.
+enum HarnessLayout {
+    /// Home bar (34) + the mute toggle (31) and its padding + the text box and its gaps: cards stop above this.
+    static let bottomReserve: CGFloat = 34 + Tunables.muteBottomPadding + 31 + Tunables.fieldGapAboveMute
+        + Tunables.fieldHeight + Tunables.cardsGapAboveField
+
+    /// Caption top: just under the sphere.
+    static func captionTop(sphere: (center: CGPoint, radius: CGFloat)) -> CGFloat {
+        sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere + CaptionTunables.gapBelowSphere
+    }
+
+    /// Top of the card carousel (cards showing, so the caption uses its compact line count).
+    static func cardsTop(sphere: (center: CGPoint, radius: CGFloat), hasCaption: Bool) -> CGFloat {
+        let stepsTop = captionTop(sphere: sphere) + (hasCaption
+            ? CGFloat(CaptionTunables.compactMaxLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps
+            : 0)
+        let stepRows = CGFloat(ToolCarouselTunables.pastRows + 1 + ToolCarouselTunables.upcomingRows)
+        return stepsTop + ToolCarouselTunables.rowHeight * stepRows + CardCarouselTunables.gapBelowSteps
+    }
+}
+
 /// Root screen of the app.
 struct HarnessView: View {
     @State private var model = HarnessModel.shared
@@ -32,6 +69,9 @@ struct HarnessView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDebug = false
     @State private var showHint = false
+    @State private var runner = TurnRunner.shared
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
     @AppStorage(SetupView.completedKey) private var hasCompletedSetup = false
 
     var body: some View {
@@ -54,8 +94,9 @@ struct HarnessView: View {
                         ),
                         levelSource: currentLevel
                     )
-                    let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1)
-                    let captionTop = sphere.center.y + sphere.radius + ToolCarouselTunables.gapBelowSphere + CaptionTunables.gapBelowSphere
+                    let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1,
+                                                       typing: model.isTyping ? 1 : 0)
+                    let captionTop = HarnessLayout.captionTop(sphere: sphere)
                     let captionLines = model.cards.isEmpty ? CaptionTunables.maxLines : CaptionTunables.compactMaxLines
                     let stepsTop = captionTop + (model.caption == nil ? 0
                         : CGFloat(captionLines) * CaptionTunables.lineHeight + CardCarouselTunables.gapBelowSteps)
@@ -84,10 +125,11 @@ struct HarnessView: View {
                             .transition(.opacity)
                     }
                     if model.phase == .active && !model.cards.isEmpty {
-                        CardCarousel(cards: model.cards, width: proxy.size.width)
-                            .offset(y: stepsTop + ToolCarouselTunables.rowHeight
-                                    * CGFloat(ToolCarouselTunables.pastRows + 1 + ToolCarouselTunables.upcomingRows)
-                                    + CardCarouselTunables.gapBelowSteps)
+                        let cardsTop = HarnessLayout.cardsTop(sphere: sphere, hasCaption: model.caption != nil)
+                        CardCarousel(cards: model.cards, width: proxy.size.width,
+                                     height: CardCarouselTunables.fittedHeight(
+                                        top: cardsTop, screenHeight: proxy.size.height, multiple: model.cards.count > 1))
+                            .offset(y: cardsTop)
                             .transition(.opacity.combined(with: .offset(y: 24)))
                     }
                 }
@@ -96,20 +138,26 @@ struct HarnessView: View {
                 .animation(.easeOut(duration: 0.25), value: model.caption == nil)
                 // Same pace as the sphere's own per-frame layout blend.
                 .animation(.smooth(duration: 0.6), value: model.cards.isEmpty)
+                .animation(.smooth(duration: 0.6), value: model.isTyping)
                 .ignoresSafeArea()
             }
 
             IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
 
             if model.phase == .active {
-                Toggle(isOn: $model.micMuted) {
-                    Label(model.micMuted ? "Muted" : "Mic on", systemImage: model.micMuted ? "mic.slash" : "mic")
-                        .font(.footnote)
+                VStack(spacing: Tunables.fieldGapAboveMute) {
+                    if brain.phase == .ready { textBox }
+                    if !fieldFocused {
+                        Toggle(isOn: $model.micMuted) {
+                            Label(model.micMuted ? "Muted" : "Mic on", systemImage: model.micMuted ? "mic.slash" : "mic")
+                                .font(.footnote)
+                        }
+                        .fixedSize()
+                        .opacity(Tunables.muteOpacity)
+                    }
                 }
-                .fixedSize()
-                .opacity(Tunables.muteOpacity)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, Tunables.muteBottomPadding)
+                .padding(.bottom, fieldFocused ? Tunables.fieldKeyboardGap : Tunables.muteBottomPadding)
                 .transition(.opacity)
             }
 
@@ -117,6 +165,8 @@ struct HarnessView: View {
         }
         .animation(.easeOut(duration: 0.3), value: gate.overlay == nil)
         .animation(.easeInOut(duration: 0.4), value: model.phase == .resting)
+        .onChange(of: fieldFocused) { _, focused in model.isTyping = focused }
+        .onChange(of: model.isTyping) { _, typing in if !typing { fieldFocused = false } }
         // Finish the open/close once its animation has had time to play.
         .task(id: model.phaseChangedAt) {
             guard model.phase == .entering || model.phase == .exiting else { return }
@@ -168,7 +218,7 @@ struct HarnessView: View {
         }
         .contentShape(Rectangle())
         // Tap anywhere to send what you've said without waiting for the pause.
-        .onTapGesture { if model.phase == .active { LiveTranscriber.shared.sendNow() } }
+        .onTapGesture { model.screenTapped() }
         // Hidden debug panel for testing states and the microphone.
         .onLongPressGesture(minimumDuration: Tunables.debugLongPressDuration) { showDebug = true }
         .sheet(isPresented: $showDebug) {
@@ -202,6 +252,46 @@ struct HarnessView: View {
             .frame(maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, Tunables.hintBottomPadding)
             .allowsHitTesting(false)
+    }
+
+    /// Type instead of speak: Return or the arrow sends it as your turn; the text stays if Moryx is still answering.
+    private var textBox: some View {
+        let canSend = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !runner.isRunning
+        return HStack(alignment: .bottom, spacing: 6) {
+            TextField(Tunables.fieldPlaceholder, text: $typed, axis: .vertical)
+                .lineLimit(1...Tunables.fieldMaxLines)
+                .focused($fieldFocused)
+                .submitLabel(.send)
+                .font(.subheadline)
+                .padding(.vertical, Tunables.fieldVerticalPadding)
+                .onChange(of: typed) { _, text in
+                    let kept = model.typedChanged(text)
+                    guard kept != text else { return }
+                    typed = kept
+                    if kept.isEmpty { fieldFocused = false }
+                }
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: Tunables.fieldSendSize, height: Tunables.fieldSendSize)
+                    .background(Circle().fill(canSend ? Color.accentColor : .white.opacity(0.15)))
+                    .foregroundStyle(.white)
+            }
+            .disabled(!canSend)
+            .padding(.bottom, (Tunables.fieldHeight - Tunables.fieldSendSize) / 2)
+        }
+        .padding(.leading, Tunables.fieldHorizontalPadding)
+        .padding(.trailing, (Tunables.fieldHeight - Tunables.fieldSendSize) / 2)
+        .frame(minHeight: Tunables.fieldHeight)
+        .background(RoundedRectangle(cornerRadius: Tunables.fieldCornerRadius)
+            .fill(.white.opacity(Tunables.fieldBackgroundOpacity)))
+        .padding(.horizontal, Tunables.fieldHorizontalPadding)
+    }
+
+    private func send() {
+        guard model.sendTyped(typed) else { return }
+        typed = ""
+        fieldFocused = false
     }
 
     private var swipeHint: some View {

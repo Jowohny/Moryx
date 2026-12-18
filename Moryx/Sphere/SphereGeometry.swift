@@ -15,11 +15,19 @@ enum SphereTunables {
     static let compactCenterYFraction: CGFloat = 0.17
     /// …and shrinks to this scale.
     static let compactScale: CGFloat = 0.6
+    /// While typing (keyboard up, no cards), the sphere lifts to this height fraction…
+    static let typingCenterYFraction: CGFloat = 0.30
+    /// …and shrinks to this scale, so your words and the reply stay above the keyboard.
+    static let typingScale: CGFloat = 0.8
 
-    /// Sphere centre and radius for a layout blend (0 = normal, 1 = compact, cards showing).
-    static func layout(in size: CGSize, compact: CGFloat) -> (center: CGPoint, radius: CGFloat) {
-        let y = sphereCenterYFraction + (compactCenterYFraction - sphereCenterYFraction) * compact
-        let scale = 1 + (compactScale - 1) * compact
+    /// Sphere centre and radius for a layout blend: `compact` 0 = normal, 1 = cards showing; `typing` 0…1 =
+    /// keyboard up. Cards win: the compact sphere is already clear of the keyboard, so typing doesn't move it.
+    static func layout(in size: CGSize, compact: CGFloat, typing: CGFloat) -> (center: CGPoint, radius: CGFloat) {
+        let restY = sphereCenterYFraction + (typingCenterYFraction - sphereCenterYFraction) * typing
+        let restScale = 1 + (typingScale - 1) * typing
+        // Weighted form, so full compact lands exactly on the cards layout whatever `typing` is.
+        let y = restY * (1 - compact) + compactCenterYFraction * compact
+        let scale = restScale * (1 - compact) + compactScale * compact
         return (CGPoint(x: size.width / 2, y: size.height * y), size.width * sphereRadiusWidthFraction * scale)
     }
     /// Perspective camera distance (in sphere radii). Smaller = stronger perspective.
