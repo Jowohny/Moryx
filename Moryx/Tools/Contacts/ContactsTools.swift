@@ -14,8 +14,8 @@ nonisolated enum ContactsTools {
 
     private static func search(_ store: ContactsStore) -> Tool {
         Tool(name: "contacts_search", family: "Contacts",
-             description: "Find people in the user's contacts by name, phone number or email: their numbers, emails, "
-                + "company, birthday and address. Use it to look up someone's number or birthday.",
+             description: "Find people and businesses saved in the user's contacts by name, phone number or email: "
+                + "their numbers, emails, company, birthday and address. Check here first for someone's number.",
              signature: "contacts_search({query: string})", kind: .read, stepSummary: "Looking in your contacts") { input in
             let a = try args(input)
             guard let query = text(a["query"]) else { throw ToolError.badInput("query") }

@@ -88,7 +88,10 @@ nonisolated enum MapsTools {
             let found = try await Places.search(query, near: center)
                 .sorted { $0.location.distance(from: center) < $1.location.distance(from: center) }
                 .prefix(Tunables.maxPlaces)
-            guard !found.isEmpty else { throw ToolError.failed("nothing found for \(query) near \(centerName)") }
+            guard !found.isEmpty else {
+                throw ToolError.failed("nothing found for \(query) near \(centerName). If it's a person or a place the "
+                    + "user saved, try contacts_search.")
+            }
             let places: [[String: Any]] = found.map { item in
                 var p: [String: Any] = ["name": item.name ?? query,
                                         "address": item.address?.shortAddress ?? item.address?.fullAddress ?? "",
