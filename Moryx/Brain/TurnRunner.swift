@@ -14,6 +14,25 @@ private nonisolated enum Tunables {
     static let pendingLine = "Ready when you are — confirm on the card."
     /// Caption once an email or text draft is on a card. Replaces the 8B's reply, which tends to say it was sent.
     static let draftLine = "Here's the draft — review it and tap Send."
+    /// A request with one of these is conditional ("if X, do Y"): before its change reaches the confirm card, the
+    /// 8B answers one narrow question, is X true? Inside a tools turn it got negation wrong ("if I don't have…"
+    /// found the event and made the change anyway).
+    static let conditionalPattern = #"^\s*if\b|\bonly if\b|\bunless\b|,\s*if\b|\bif\b.*\bthen\b"#
+    static let conditionSystem = "You check one condition for a voice assistant. Reply with TRUE or FALSE on the "
+        + "first line, then one short spoken sentence for the user saying what was found and that nothing was done "
+        + "if FALSE."
+    /// The plain question, for a condition `Condition` could take apart (negations out, flipped in code).
+    /// What was found comes first and the label last: label first, the 8B wrote TRUE and then evidence against it.
+    /// FOUND / NOT FOUND, not TRUE / FALSE: it ended "no entry… not supported" with TRUE every time.
+    static let factSystem = "You check one statement against what a voice assistant's tools found. \"I\" in the "
+        + "statement is the user. First write one short sentence to the user (say \"you\") saying what was found. "
+        + "Something with a different name or about a different thing doesn't count. "
+        + "Then on the last line write only FOUND if what was found shows the statement, or NOT FOUND if it doesn't."
+    /// Added after that sentence when the change is dropped.
+    static let notDoneSuffix = "So I didn't do it."
+    static let conditionNotMetLine = "That condition isn't met, so I didn't make the change."
+    /// Each tool result the check sees is cut to this many characters.
+    static let conditionFindingChars = 1500
     /// Captions after the confirm card is tapped (the 8B doesn't run again).
     static let confirmedLine = "Done — all set."
     static let partialLine = "Some of those changes didn't go through."
@@ -46,6 +65,8 @@ nonisolated struct LastTurn: Sendable {
     var rounds = 0
     /// Each tool call with its outcome, "calendar_list_events ✓".
     var calls: [String] = []
+    /// A conditional request's check: "met", "not met: <why>", or "" when there was none.
+    var condition = ""
 }
 
 /// What a tools turn hands the main actor, in order.
@@ -237,12 +258,14 @@ final class TurnRunner {
         }
         // Round 1's stats (its first token and thinking), taken as round 2 starts.
         let firstStats = OSAllocatedUnfairLock<LlamaStats?>(initialState: nil)
+        let findings = OSAllocatedUnfairLock<[String]>(initialState: [])
         let result = try await CodeMode.run(
             CodeModeRequest(request: request, baseSystem: basePrompt(), tools: shortlist.tools, effort: record.effort,
                             now: .now, timeZone: .current),
             call: { name, input in
                 let output = await gate.call(name, inputJSON: input)
                 BrainEvents.note("tool \(name)(\(input.prefix(400))) → \(output.prefix(400))")
+                findings.withLock { $0.append("\(name)(\(input)) → \(output.prefix(Tunables.conditionFindingChars))") }
                 return output
             },
             generate: { messages, maxTokens, thinkBudget in
@@ -282,15 +305,68 @@ final class TurnRunner {
         } else if gate.pending.isEmpty {
             show(result.reply)
         }
-        if !gate.pending.isEmpty {
+        var pending = gate.pending
+        if !pending.isEmpty, Self.isConditional(request) {
+            let verdict = try await conditionVerdict(request, findings: findings.withLock { $0 })
+            record.condition = verdict.met ? "met" : "not met: \(verdict.why)"
+            BrainEvents.note("condition \(record.condition)")
+            if !verdict.met {
+                // Dropped like a Cancel (its waiting steps go), then the reason replaces the cancel caption.
+                PendingChanges.shared.cancel(PendingChanges.shared.add(pending).id)
+                pending = []
+                model.caption = Caption(speaker: .moryx, text: verdict.why.isEmpty ? Tunables.conditionNotMetLine : verdict.why)
+            }
+        }
+        if !pending.isEmpty {
             model.caption = Caption(speaker: .moryx, text: Tunables.pendingLine)
-            model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(gate.pending))))
+            model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(pending))))
         }
         if let s = firstStats.withLock({ $0 }) ?? engine.lastStats {
             record.thinkTokens = s.thinkTokens
             record.ttftMs = s.ttftMs
             record.tokensPerSecond = s.tokensPerSecond
         }
+    }
+
+    nonisolated static func isConditional(_ request: String) -> Bool {
+        request.range(of: Tunables.conditionalPattern, options: [.regularExpression, .caseInsensitive]) != nil
+            || Condition.parse(request) != nil
+    }
+
+    /// One narrow question to the 8B: is the request's condition true, given what the tools found? Anything but
+    /// a clear FALSE counts as met (the change still waits on the confirm card).
+    func conditionVerdict(_ request: String, findings: [String]) async throws -> (met: Bool, why: String) {
+        if let condition = Condition.parse(request) {
+            let user = "What the tools found:\n\(findings.joined(separator: "\n"))\n\n"
+                + "Is this true right now: \"\(condition.positive)\"?"
+            let text = try await ask(Tunables.factSystem, user)
+            BrainEvents.note("condition \"\(condition.positive)\" flipped \(condition.flipped): \(text.replacingOccurrences(of: "\n", with: " | "))")
+            let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let last = lines.last?.uppercased() ?? ""
+            let said = lines.dropLast().joined(separator: " ")
+            let isFalse = last.contains("NOT FOUND"), isTrue = !isFalse && last.contains("FOUND")
+            guard isTrue != isFalse else { return (true, "") } // unclear: the confirm card still asks
+            let met = isTrue != condition.flipped
+            return (met, met || said.isEmpty ? "" : said + " " + Tunables.notDoneSuffix)
+        }
+        let user = "The user said: \"\(request)\"\n\nWhat the tools found:\n\(findings.joined(separator: "\n"))\n\n"
+            + "Is the user's condition (the if / only if / unless part) true right now?"
+        let text = try await ask(Tunables.conditionSystem, user)
+        BrainEvents.note("condition check: \(text.replacingOccurrences(of: "\n", with: " | "))")
+        let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", maxSplits: 1)
+        let first = lines.first.map { $0.uppercased() } ?? ""
+        let why = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (!(first.contains("FALSE") && !first.contains("TRUE")), why)
+    }
+
+    /// One medium-effort 8B answer, thinking removed.
+    private func ask(_ system: String, _ user: String) async throws -> String {
+        var think = ThinkFilter(), text = ""
+        for try await chunk in System2Engine.shared.generate(system: system, user: user, maxTokens: Effort.medium.maxTokens,
+                                                             thinkBudget: Effort.medium.thinkBudget) {
+            text += think.feed(chunk)
+        }
+        return text + think.finish()
     }
 
     /// Shows the reply once it has visible text; the first words switch the sphere to speaking.

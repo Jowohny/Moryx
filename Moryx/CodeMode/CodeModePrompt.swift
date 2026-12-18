@@ -1,4 +1,4 @@
-import Foundation
+qhimport Foundation
 
 // MARK: - Tunables
 private nonisolated enum Tunables {
@@ -10,7 +10,11 @@ private nonisolated enum Tunables {
         await and ends with return <value>. Its value comes back to you as "Result: ...".
         - If you don't need a function, just answer.
         - Only the functions listed above exist. There is no fetch and there are no timers.
-        - Do only what the user asked. Make no extra calls, changes or follow-up actions they didn't ask for.
+        - Do only what the user asked. Make no extra changes or follow-up actions they didn't ask for.
+        - "If X, do Y" (or "Y, but only if X", "unless X"): first call a function that reads X. Then, in your \
+        thinking, write three lines: "Condition: <X word for word, keeping not, don't and no>", "Found: <what the \
+        result shows>", "So the condition is TRUE" or "So the condition is FALSE". Do Y only if it is TRUE. If it \
+        is FALSE, don't do Y; say what you found.
         - If the request is ambiguous, ask a short question instead of guessing.
         - Dates are ISO 8601 strings in the user's time zone, like 2026-12-15T15:00.
         - After a result, answer in a few short spoken sentences, with no markdown, lists or code.
