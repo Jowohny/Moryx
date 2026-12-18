@@ -30,7 +30,13 @@ struct CardCarousel: View {
     var height: CGFloat = CardCarouselTunables.cardHeight
 
     @State private var page: ResultCard.ID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private typealias T = CardCarouselTunables
+
+    /// Only the centred card loops its scene (the first one until the user scrolls), and none under Reduce Motion.
+    nonisolated static func mayLoop(_ id: ResultCard.ID, page: ResultCard.ID?, first: ResultCard.ID?, reduceMotion: Bool) -> Bool {
+        !reduceMotion && id == (page ?? first)
+    }
 
     var body: some View {
         let cardWidth = width * T.widthFraction
@@ -40,6 +46,8 @@ struct CardCarousel: View {
                     ForEach(cards) { card in
                         cardView(card)
                             .frame(width: cardWidth, height: height)
+                            .environment(\.cardMayLoop, Self.mayLoop(card.id, page: page, first: cards.first?.id,
+                                                                      reduceMotion: reduceMotion))
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
