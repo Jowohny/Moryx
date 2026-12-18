@@ -9,21 +9,28 @@ private enum Tunables {
     static let hintChevronSize: CGFloat = 22
     /// Gap (pt) between the hint and the bottom of the safe area (just above the home bar).
     static let hintBottomPadding: CGFloat = 16
-    // Mute toggle at the bottom of the open screen
-    static let muteBottomPadding: CGFloat = 8
-    static let muteOpacity: Double = 0.6
-    // Text box (type instead of speak), just above the mute toggle; rides above the keyboard when focused
+    // Mute button: top-right corner, level with the Dynamic Island (the status bar is hidden while open), on its
+    // own layer so it takes no room from the layout
+    static let muteSize: CGFloat = 54
+    static let muteTrailingPadding: CGFloat = 25
+    static let muteOpacity: Double = 0.7
+    /// Gap (pt) between the text box and the bottom of the safe area (just above the home bar).
+    static let fieldBottomPadding: CGFloat = 8
+    // Text box (type instead of speak), at the bottom; rides above the keyboard when focused
     static let fieldPlaceholder = "Type to Moryx…"
     static let fieldHeight: CGFloat = 36
     /// The field grows with what you type up to this many lines, then scrolls.
     static let fieldMaxLines = 8
     /// Top/bottom padding (pt) around the text inside the field.
-    static let fieldVerticalPadding: CGFloat = 8
-    static let fieldCornerRadius: CGFloat = 18
+    static let fieldVerticalPadding: CGFloat = 12
+    /// Height of the field with one line of text: never less than `fieldHeight`.
+    static var fieldOneLineHeight: CGFloat {
+        max(fieldHeight, UIFont.preferredFont(forTextStyle: .subheadline).lineHeight + 2 * fieldVerticalPadding)
+    }
+    static let fieldCornerRadius: CGFloat = 24
     static let fieldHorizontalPadding: CGFloat = 14
-    static let fieldGapAboveMute: CGFloat = 10
     static let fieldBackgroundOpacity: Double = 0.1
-    static let fieldSendSize: CGFloat = 26
+    static let fieldSendSize: CGFloat = 28
     /// Gap (pt) between the focused field and the keyboard.
     static let fieldKeyboardGap: CGFloat = 8
     /// Gap (pt) between the bottom of the cards (or their page dots) and the text box.
@@ -41,9 +48,9 @@ private enum Tunables {
 
 /// Where things stack under the sphere: shared by the screen and the card-height fit.
 enum HarnessLayout {
-    /// Home bar (34) + the mute toggle (31) and its padding + the text box and its gaps: cards stop above this.
-    static let bottomReserve: CGFloat = 34 + Tunables.muteBottomPadding + 31 + Tunables.fieldGapAboveMute
-        + Tunables.fieldHeight + Tunables.cardsGapAboveField
+    /// Home bar (34) + the text box and its gaps: cards stop above this.
+    static var bottomReserve: CGFloat { 34 + Tunables.fieldBottomPadding + Tunables.fieldOneLineHeight
+        + Tunables.cardsGapAboveField }
 
     /// Caption top: just under the sphere at its loudest, so the voice swell never covers the words.
     static func captionTop(sphere: (center: CGPoint, radius: CGFloat)) -> CGFloat {
@@ -156,20 +163,17 @@ struct HarnessView: View {
             IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
 
             if model.phase == .active {
-                VStack(spacing: Tunables.fieldGapAboveMute) {
-                    if brain.phase == .ready { textBox }
-                    if !fieldFocused {
-                        Toggle(isOn: $model.micMuted) {
-                            Label(model.micMuted ? "Muted" : "Mic on", systemImage: model.micMuted ? "mic.slash" : "mic")
-                                .font(.footnote)
-                        }
-                        .fixedSize()
-                        .opacity(Tunables.muteOpacity)
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, fieldFocused ? Tunables.fieldKeyboardGap : Tunables.muteBottomPadding)
-                .transition(.opacity)
+                Group { if brain.phase == .ready { textBox } }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, fieldFocused ? Tunables.fieldKeyboardGap : Tunables.fieldBottomPadding)
+                    .transition(.opacity)
+                muteButton
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, IslandTunables.islandTopOffset
+                             + (IslandTunables.islandHeight - Tunables.muteSize) / 2)
+                    .padding(Tunables.muteTrailingPadding)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
             }
 
             if let r = gate.overlay { gateOverlay(r).transition(.opacity) }
@@ -266,9 +270,23 @@ struct HarnessView: View {
     }
 
     /// Type instead of speak: Return or the arrow sends it as your turn; the text stays if Moryx is still answering.
+    /// Mic on/off, icon only. Muted keeps the mic off so nothing you or the room say interrupts a reply.
+    private var muteButton: some View {
+        Button { model.micMuted.toggle() } label: {
+            Image(systemName: model.micMuted ? "mic.slash.fill" : "mic.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Tunables.muteSize, height: Tunables.muteSize)
+                .background(Circle().fill(.white.opacity(Tunables.fieldBackgroundOpacity)))
+                .foregroundStyle(.white)
+        }
+        .opacity(Tunables.muteOpacity)
+        .accessibilityLabel(model.micMuted ? "Unmute microphone" : "Mute microphone")
+    }
+
     private var textBox: some View {
         let canSend = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !runner.isRunning
-        return HStack(alignment: .bottom, spacing: 6) {
+        return HStack(alignment: .center, spacing: 6) {
             TextField(Tunables.fieldPlaceholder, text: $typed, axis: .vertical)
                 .lineLimit(1...Tunables.fieldMaxLines)
                 .focused($fieldFocused)
@@ -289,10 +307,10 @@ struct HarnessView: View {
                     .foregroundStyle(.white)
             }
             .disabled(!canSend)
-            .padding(.bottom, (Tunables.fieldHeight - Tunables.fieldSendSize) / 2)
         }
         .padding(.leading, Tunables.fieldHorizontalPadding)
-        .padding(.trailing, (Tunables.fieldHeight - Tunables.fieldSendSize) / 2)
+        // Same gap right of the send button as above and below it on one line.
+        .padding(.trailing, (Tunables.fieldOneLineHeight - Tunables.fieldSendSize) / 2)
         .frame(minHeight: Tunables.fieldHeight)
         .background(RoundedRectangle(cornerRadius: Tunables.fieldCornerRadius)
             .fill(.white.opacity(Tunables.fieldBackgroundOpacity)))

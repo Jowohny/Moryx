@@ -24,7 +24,16 @@ enum ToolCarouselTunables {
 /// Vertical carousel of Moryx's tool plan: past steps above (dimmed), the current one centred at full
 /// opacity, upcoming ones below (dimmed). The whole column slides as one when a step finishes.
 struct ToolCarousel: View {
+    /// Rows to show: steps with the same words and status (e.g. several "Waiting for your OK") appear once.
     let steps: [ToolStep]
+
+    init(steps: [ToolStep]) { self.steps = Self.collapsed(steps) }
+
+    /// Keeps the first of each words-and-status pair, in order.
+    static func collapsed(_ steps: [ToolStep]) -> [ToolStep] {
+        var seen = Set<String>()
+        return steps.filter { seen.insert("\($0.status.rawValue)|\($0.summary)").inserted }
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias T = ToolCarouselTunables
