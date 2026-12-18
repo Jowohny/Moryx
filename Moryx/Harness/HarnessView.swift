@@ -33,6 +33,13 @@ private enum Tunables {
     static let fieldSendSize: CGFloat = 28
     /// Gap (pt) between the focused field and the keyboard.
     static let fieldKeyboardGap: CGFloat = 8
+    /// Swipe distance (pt) that hides the cards (down on them) or brings them back (up anywhere).
+    static let cardsSwipeDistance: CGFloat = 60
+    /// Swipes starting this close (pt) to the bottom edge are left to iOS (home gesture).
+    static let homeEdgeExclusion: CGFloat = 60
+    /// "Show cards" pill above the text box while cards are hidden.
+    static let showCardsPillHeight: CGFloat = 28
+    static let showCardsGap: CGFloat = 8
     /// Gap (pt) between the bottom of the cards (or their page dots) and the text box.
     static let cardsGapAboveField: CGFloat = 8
     /// Wait after the collapse before the hint fades in, and how long the fade takes.
@@ -109,14 +116,14 @@ struct HarnessView: View {
                         ),
                         levelSource: currentLevel
                     )
-                    let sphere = SphereTunables.layout(in: proxy.size, compact: model.cards.isEmpty ? 0 : 1,
+                    let sphere = SphereTunables.layout(in: proxy.size, compact: model.showsCards ? 1 : 0,
                                                        typing: model.isTyping ? 1 : 0)
                     let captionTop = HarnessLayout.captionTop(sphere: sphere)
                     let shownCaptionHeight = model.caption == nil ? 0 : captionHeight
                     let stepsTop = HarnessLayout.stepsTop(captionTop: captionTop, captionHeight: shownCaptionHeight,
-                                                          compact: !model.cards.isEmpty)
+                                                          compact: model.showsCards)
                     if model.phase == .active, let caption = model.caption {
-                        CaptionView(caption: caption, state: model.state, compact: !model.cards.isEmpty)
+                        CaptionView(caption: caption, state: model.state, compact: model.showsCards)
                             .frame(width: proxy.size.width)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captionHeight = $0 }
                             .offset(y: captionTop)
@@ -140,12 +147,19 @@ struct HarnessView: View {
                             .offset(y: stepsTop)
                             .transition(.opacity)
                     }
-                    if model.phase == .active && !model.cards.isEmpty {
+                    if model.phase == .active && model.showsCards {
                         let cardsTop = HarnessLayout.cardsTop(sphere: sphere, captionHeight: shownCaptionHeight)
                         CardCarousel(cards: model.cards, width: proxy.size.width,
                                      height: CardCarouselTunables.fittedHeight(
                                         top: cardsTop, screenHeight: proxy.size.height, multiple: model.cards.count > 1))
                             .offset(y: cardsTop)
+                            // Swipe down on the cards: hide them, sphere back to full size.
+                            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
+                                let t = drag.translation
+                                if t.height > Tunables.cardsSwipeDistance && t.height > abs(t.width) {
+                                    model.cardsHidden = true
+                                }
+                            })
                             .transition(.opacity.combined(with: .offset(y: 24)))
                     }
                 }
@@ -153,7 +167,7 @@ struct HarnessView: View {
                 .animation(.easeOut(duration: 0.25), value: model.toolSteps.isEmpty)
                 .animation(.easeOut(duration: 0.25), value: model.caption == nil)
                 // Same pace as the sphere's own per-frame layout blend.
-                .animation(.smooth(duration: 0.6), value: model.cards.isEmpty)
+                .animation(.smooth(duration: 0.6), value: model.showsCards)
                 .animation(.smooth(duration: 0.6), value: model.isTyping)
                 // Steps slide down smoothly as the reply adds caption lines.
                 .animation(.easeOut(duration: 0.2), value: captionHeight)
@@ -163,7 +177,10 @@ struct HarnessView: View {
             IslandPill(phase: model.phase, entranceStart: model.phaseChangedAt)
 
             if model.phase == .active {
-                Group { if brain.phase == .ready { textBox } }
+                VStack(spacing: Tunables.showCardsGap) {
+                    if model.cardsHidden && !model.cards.isEmpty { showCardsPill.transition(.opacity) }
+                    if brain.phase == .ready { textBox }
+                }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, fieldFocused ? Tunables.fieldKeyboardGap : Tunables.fieldBottomPadding)
                     .transition(.opacity)
@@ -180,6 +197,15 @@ struct HarnessView: View {
         }
         .animation(.easeOut(duration: 0.3), value: gate.overlay == nil)
         .animation(.easeInOut(duration: 0.4), value: model.phase == .resting)
+        .animation(.smooth(duration: 0.4), value: model.cardsHidden)
+        // Swipe up anywhere (not from the home-bar edge) brings hidden cards back.
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+            let t = drag.translation
+            guard model.cardsHidden, !model.cards.isEmpty, -t.height > Tunables.cardsSwipeDistance,
+                  -t.height > abs(t.width),
+                  drag.startLocation.y < UIScreen.main.bounds.height - Tunables.homeEdgeExclusion else { return }
+            model.cardsHidden = false
+        })
         .onChange(of: fieldFocused) { _, focused in model.isTyping = focused }
         .onChange(of: model.isTyping) { _, typing in if !typing { fieldFocused = false } }
         // Finish the open/close once its animation has had time to play.
@@ -270,6 +296,18 @@ struct HarnessView: View {
     }
 
     /// Type instead of speak: Return or the arrow sends it as your turn; the text stays if Moryx is still answering.
+    /// Brings swiped-away cards back (tap, or swipe up anywhere).
+    private var showCardsPill: some View {
+        Button { model.cardsHidden = false } label: {
+            Label(model.cards.count == 1 ? "Show card" : "Show \(model.cards.count) cards", systemImage: "chevron.up")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 12)
+                .frame(height: Tunables.showCardsPillHeight)
+                .background(Capsule().fill(.white.opacity(Tunables.fieldBackgroundOpacity)))
+                .foregroundStyle(.white.opacity(0.8))
+        }
+    }
+
     /// Mic on/off, icon only. Muted keeps the mic off so nothing you or the room say interrupts a reply.
     private var muteButton: some View {
         Button { model.micMuted.toggle() } label: {

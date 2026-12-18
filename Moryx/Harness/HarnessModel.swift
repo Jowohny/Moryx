@@ -61,7 +61,13 @@ final class HarnessModel {
     /// Moryx's current tool plan, shown under the sphere. Empty = nothing running.
     var toolSteps: [ToolStep] = []
     /// Result cards shown under the tool steps. Non-empty = sphere moves up and shrinks.
-    var cards: [ResultCard] = []
+    var cards: [ResultCard] = [] {
+        didSet { if cards.count > oldValue.count { cardsHidden = false } } // a new card always shows
+    }
+    /// Cards swiped away (kept, and a waiting confirm card keeps waiting): the sphere returns to full size.
+    var cardsHidden = false
+    /// Cards are on screen: the sphere moves up and shrinks.
+    var showsCards: Bool { !cards.isEmpty && !cardsHidden }
     /// Mute (bottom of the screen): the mic stays off so nothing you or the room say interrupts a reply.
     var micMuted = false {
         didSet {
@@ -222,7 +228,7 @@ final class HarnessModel {
 
     /// Moryx closed or opened fresh: no steps, cards or caption, and waiting changes are dropped (never applied).
     func clearResults() {
-        toolSteps = []; cards = []; caption = nil
+        toolSteps = []; cards = []; caption = nil; cardsHidden = false
         PendingChanges.shared.dropAll()
     }
 

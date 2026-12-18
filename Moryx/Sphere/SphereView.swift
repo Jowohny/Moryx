@@ -145,7 +145,7 @@ struct SphereView: View {
     private func draw(in context: inout GraphicsContext, size: CGSize, now: Date) {
         typealias T = SphereTunables
         animator.step(now: now, target: model.state, rawLevel: levelSource(), reduceMotion: reduceMotion,
-                      compactTarget: !model.cards.isEmpty, typingTarget: model.isTyping)
+                      compactTarget: model.showsCards, typingTarget: model.isTyping)
         animator.stepOrbit(factors: geometry.orbitFactors, thinking: model.state == .thinking || model.state == .tool,
                            reduceMotion: reduceMotion)
         animator.stepWarmup(warming: brain.phase == .loading, progress: brain.progress,

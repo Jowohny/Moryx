@@ -9,6 +9,9 @@ private nonisolated enum Tunables {
     /// Turns that aren't tools turns, so the 8B says it can't instead of making things up.
     static let noToolsLine = "In this reply you can't take actions or look up live or personal information. "
         + "If asked for that, say briefly you can't do it yet."
+    /// Caption while changes wait on the confirm card. Replaces the 8B's reply, which tends to claim the change
+    /// is already done.
+    static let pendingLine = "Ready when you are — confirm on the card."
     /// Captions after the confirm card is tapped (the 8B doesn't run again).
     static let confirmedLine = "Done — your calendar is updated."
     static let partialLine = "Some of those changes didn't go through."
@@ -57,6 +60,7 @@ final class TurnRunner {
     static let shared = TurnRunner()
     static let notLoadedLine = Tunables.notLoadedLine
     static let confirmedLine = Tunables.confirmedLine
+    static let pendingLine = Tunables.pendingLine
     static let partialLine = Tunables.partialLine
     static let cancelledLine = Tunables.cancelledLine
     static let waitingStep = Tunables.waitingStep
@@ -191,21 +195,26 @@ final class TurnRunner {
                             events: { events.yield(.gate($0)) })
         // Applies events in order on the main actor, until this turn is cancelled. Returns the calls made.
         let consumer = Task { () -> [String] in
-            var reply = "", names: [UUID: String] = [:], calls: [String] = []
+            // Once a change waits on the confirm card, the 8B's words stop reaching the caption (see pendingLine).
+            var reply = "", names: [UUID: String] = [:], calls: [String] = [], waiting = false
             for await event in stream {
                 guard turnID == id else { break }
                 switch event {
                 case .code(.round): reply = "" // the caption shows only the current round's words
                 case .code(.replyDelta(let delta)):
                     reply += delta
-                    show(reply)
+                    if !waiting { show(reply) }
                 case .gate(.started(let step, let tool)):
                     names[step] = tool.name
                     model.toolSteps.append(ToolStep(id: step, summary: tool.stepSummary, status: .running))
                 case .gate(.finished(let step, let ok, let card, let pending)):
                     if let i = model.toolSteps.firstIndex(where: { $0.id == step }) {
                         // A waiting change hasn't run: not done until the confirm card says so.
-                        if pending { model.toolSteps[i].summary = Tunables.waitingStep }
+                        if pending {
+                            model.toolSteps[i].summary = Tunables.waitingStep
+                            waiting = true
+                            model.caption = Caption(speaker: .moryx, text: Tunables.pendingLine)
+                        }
                         model.toolSteps[i].status = pending ? .upcoming : ok ? .done : .failed
                     }
                     if let card { model.cards.append(card) }
@@ -256,10 +265,11 @@ final class TurnRunner {
         } else if result.reply.isEmpty {
             record.error = "The 8B ended without an answer."
             model.caption = Caption(speaker: .moryx, text: Tunables.errorLine)
-        } else {
+        } else if gate.pending.isEmpty {
             show(result.reply)
         }
         if !gate.pending.isEmpty {
+            model.caption = Caption(speaker: .moryx, text: Tunables.pendingLine)
             model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(gate.pending))))
         }
         if let s = firstStats.withLock({ $0 }) ?? engine.lastStats {
