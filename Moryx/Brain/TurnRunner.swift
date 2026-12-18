@@ -13,7 +13,7 @@ private nonisolated enum Tunables {
     /// is already done.
     static let pendingLine = "Ready when you are — confirm on the card."
     /// Captions after the confirm card is tapped (the 8B doesn't run again).
-    static let confirmedLine = "Done — your calendar is updated."
+    static let confirmedLine = "Done — all set."
     static let partialLine = "Some of those changes didn't go through."
     static let cancelledLine = "Okay, I won't change anything."
     /// A change's tool step while it waits for the confirm card, and once confirmed.

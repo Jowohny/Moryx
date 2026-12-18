@@ -44,7 +44,8 @@ nonisolated enum ToolTurn {
 enum ToolRegistry {
     /// Tools by family name.
     static let families: [String: [Tool]] = ["Calendar": CalendarTools.all(store: CalendarStore()),
-                                                   "Weather": WeatherTools.all()]
+                                                   "Weather": WeatherTools.all(),
+                                                   "Reminders": RemindersTools.all(store: RemindersStore())]
 
     static func enabled(_ p: ToolPermissions) -> [Tool] { enabled(p, among: families.values.flatMap { $0 }) }
 

@@ -27,6 +27,7 @@ struct DebugPanel: View {
     @State private var turns = TurnRunner.shared
     @State private var toolPermissions = ToolPermissions.shared
     @State private var calendarStatus = CalendarStore.statusText
+    @State private var remindersStatus = RemindersStore.statusText
 
     @ViewBuilder private var toolsSection: some View {
         let families = ToolRegistry.families.sorted { $0.key < $1.key }
@@ -34,6 +35,9 @@ struct DebugPanel: View {
             Section("Tools") {
                 Button("Grant calendar access (\(calendarStatus))") {
                     Task { _ = await CalendarStore.requestAccess(); calendarStatus = CalendarStore.statusText }
+                }
+                Button("Grant reminders access (\(remindersStatus))") {
+                    Task { _ = await RemindersStore.requestAccess(); remindersStatus = RemindersStore.statusText }
                 }
                 ForEach(families, id: \.key) { family, tools in
                     Toggle(family, isOn: Binding(get: { toolPermissions.familyOn(family) },
