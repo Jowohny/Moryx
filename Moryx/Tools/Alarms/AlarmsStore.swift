@@ -25,10 +25,15 @@ nonisolated struct AlarmInfo: Sendable {
     var time: String?
     var weekdays: [Locale.Weekday]
     var state: String           // scheduled, countdown, paused, alerting
+    /// The AlarmKit UUID string (for the card, whose buttons outlive the turn's short ids).
+    var fullID: String = ""
 }
 
 /// AlarmKit behind an actor: timers and alarms that ring like the Clock app's, even in silent mode.
 actor AlarmsStore {
+    /// The one the tools and the timer card's buttons share.
+    static let shared = AlarmsStore()
+
     /// AlarmKit's manager isn't Sendable; it's only used from this actor.
     nonisolated(unsafe) private let manager = AlarmManager.shared
     /// Short ids per tool turn, like the calendar's.
@@ -55,7 +60,7 @@ actor AlarmsStore {
 
     func all() async throws -> [AlarmInfo] {
         try await ensureAccess()
-        return try manager.alarms.map(info).sorted { ($0.firesAt ?? .distantFuture) < ($1.firesAt ?? .distantFuture) }
+        return try manager.alarms.map { info($0) }.sorted { ($0.firesAt ?? .distantFuture) < ($1.firesAt ?? .distantFuture) }
     }
 
     func info(id: String) async throws -> AlarmInfo {
@@ -65,12 +70,12 @@ actor AlarmsStore {
         return info(alarm)
     }
 
-    func startTimer(seconds: TimeInterval, label: String) async throws -> AlarmInfo {
+    func startTimer(seconds: TimeInterval, label: String, register: Bool = true) async throws -> AlarmInfo {
         try await ensureAccess()
         let id = UUID()
         saveLabel(label, for: id)
         let alarm = try await manager.schedule(id: id, configuration: .timer(duration: seconds, attributes: attributes(label)))
-        return info(alarm)
+        return info(alarm, register: register)
     }
 
     /// A one-off alarm at `date`, or (with `weekdays`) a weekly one at that time of day.
@@ -91,6 +96,40 @@ actor AlarmsStore {
         let uuid = try fullID(id)
         try manager.cancel(id: uuid)
         saveLabel(nil, for: uuid)
+    }
+
+    /// Pauses a running timer (the card's Pause). Throws once it has gone off or been cancelled.
+    func pause(id: String) async throws {
+        try await ensureAccess()
+        let uuid = try cardID(id)
+        guard try manager.alarms.contains(where: { $0.id == uuid && $0.state == .countdown }) else {
+            throw ToolError.failed(Tunables.unknownIDMessage)
+        }
+        try manager.pause(id: uuid)
+    }
+
+    func resume(id: String) async throws {
+        try await ensureAccess()
+        let uuid = try cardID(id)
+        guard try manager.alarms.contains(where: { $0.id == uuid && $0.state == .paused }) else {
+            throw ToolError.failed(Tunables.unknownIDMessage)
+        }
+        try manager.resume(id: uuid)
+    }
+
+    /// Replaces a timer with a new one of `seconds` (the card's +1 min). Returns the new timer.
+    func restart(id: String, seconds: TimeInterval, label: String) async throws -> AlarmInfo {
+        try await ensureAccess()
+        let uuid = try cardID(id)
+        try? manager.cancel(id: uuid)
+        saveLabel(nil, for: uuid)
+        return try await startTimer(seconds: seconds, label: label, register: false)
+    }
+
+    /// A card's full UUID, without touching the turn's short ids (taps happen outside turns).
+    private func cardID(_ id: String) throws -> UUID {
+        guard let uuid = UUID(uuidString: id) else { throw ToolError.failed(Tunables.unknownIDMessage) }
+        return uuid
     }
 
     /// The AlarmKit id behind a short one from this turn; a UUID string passes through (Confirm after the turn).
@@ -117,11 +156,14 @@ actor AlarmsStore {
         shortIDs = [:]
     }
 
-    private func info(_ a: Alarm) -> AlarmInfo {
-        syncTurn()
-        let short = shortIDs[a.id] ?? "a\(shortIDs.count + 1)"
-        shortIDs[a.id] = short
-        fullIDs[short] = a.id
+    private func info(_ a: Alarm, register: Bool = true) -> AlarmInfo {
+        var short = a.id.uuidString
+        if register {
+            syncTurn()
+            short = shortIDs[a.id] ?? "a\(shortIDs.count + 1)"
+            shortIDs[a.id] = short
+            fullIDs[short] = a.id
+        }
         var firesAt: Date?, time: String?, weekdays: [Locale.Weekday] = []
         switch a.schedule {
         case .fixed(let date)?: firesAt = date
@@ -142,7 +184,7 @@ actor AlarmsStore {
         @unknown default: "unknown"
         }
         return AlarmInfo(id: short, label: labels[a.id.uuidString] ?? "", isTimer: isTimer, firesAt: firesAt, time: time,
-                         weekdays: weekdays, state: state)
+                         weekdays: weekdays, state: state, fullID: a.id.uuidString)
     }
 
     // Labels and timer start times, kept across launches.

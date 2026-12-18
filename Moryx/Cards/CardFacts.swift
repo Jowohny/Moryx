@@ -71,3 +71,15 @@ nonisolated enum CardFacts {
         return CGPoint(x: centre.x + CGFloat(sin(bearing) * reach) * rx, y: centre.y - CGFloat(cos(bearing) * reach) * ry)
     }
 }
+
+extension CalendarCard {
+    /// Events grouped by the day they start on, in order (one group for a single day).
+    func groups(calendar: Calendar = .current) -> [(day: Date, events: [Event])] {
+        var out: [(day: Date, events: [Event])] = []
+        for e in events {
+            let day = calendar.startOfDay(for: e.start)
+            if out.last?.day == day { out[out.count - 1].events.append(e) } else { out.append((day, [e])) }
+        }
+        return out
+    }
+}

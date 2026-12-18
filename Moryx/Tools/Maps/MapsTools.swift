@@ -26,14 +26,16 @@ nonisolated enum MapsTools {
                 guard let d = CalendarTools.date(s) else { throw ToolError.badInput("depart_at must be an ISO date and time, not \(s)") }
                 return d
             }
-            let origin: MKMapItem, originName: String
+            let origin: MKMapItem, originName: String, fromEnd: TravelCard.End
             if let from = text(a["from"]) {
                 origin = try await Places.find(from, near: nil)
                 originName = origin.name ?? from
+                fromEnd = end(origin, fallback: from, isUserLocation: false)
             } else {
-                let (location, _) = try await Places.here()
+                let (location, city) = try await Places.here()
                 origin = MKMapItem(location: location, address: nil)
                 originName = "your location"
+                fromEnd = TravelCard.End(name: "You", address: city, kind: .home)
             }
             let destination = try await Places.find(to, near: origin.location)
 
@@ -63,12 +65,11 @@ nonisolated enum MapsTools {
                                       "arrive_at": CalendarTools.iso(arrive)]
             if let via { out["via"] = via }
             if let depart { out["depart_at"] = CalendarTools.iso(depart) }
-            let when = arrive.formatted(.dateTime.hour().minute())
-            let card = ListCard(title: "\(destination.name ?? to) · \(mode)", items: [
-                .init(text: "\(durationText(minutes)) · \(Places.distanceText(meters))"),
-                .init(text: "Arrive \(when)" + (via.map { " · via \($0)" } ?? "")),
-            ])
-            return .result(json: json(out), card: ResultCard(content: .list(card)))
+            let card = TravelCard(from: fromEnd, to: end(destination, fallback: to, isUserLocation: false),
+                                  mode: TravelMode(rawValue: mode) ?? .driving, minutes: minutes, duration: durationText(minutes),
+                                  distance: Places.distanceText(meters), arrival: arrive.formatted(.dateTime.hour().minute()),
+                                  via: via)
+            return .result(json: json(out), card: ResultCard(content: .travel(card)))
         }
     }
 
@@ -99,14 +100,30 @@ nonisolated enum MapsTools {
                 if let phone = item.phoneNumber { p["phone"] = phone }
                 return p
             }
-            let card = ListCard(title: "\(query.capitalized) near \(centerName)", items: places.map {
-                .init(text: "\($0["name"] ?? "") · \($0["distance"] ?? "")")
+            let card = PlacesCard(query: query, near: centerName, places: found.map { item in
+                PlacesCard.Place(name: item.name ?? query, address: item.address?.shortAddress ?? item.address?.fullAddress ?? "",
+                                 distance: Places.distanceText(item.location.distance(from: center)), phone: item.phoneNumber,
+                                 kind: CardFacts.placeKind(category: item.pointOfInterestCategory, isUserLocation: false),
+                                 bearing: bearing(from: center, to: item.location), meters: item.location.distance(from: center))
             })
-            return .result(json: json(["near": centerName, "places": places]), card: ResultCard(content: .list(card)))
+            return .result(json: json(["near": centerName, "places": places]), card: ResultCard(content: .places(card)))
         }
     }
 
     // MARK: Helpers
+
+    /// One end of a trip, for the travel card.
+    private static func end(_ item: MKMapItem, fallback: String, isUserLocation: Bool) -> TravelCard.End {
+        TravelCard.End(name: item.name ?? fallback, address: item.address?.shortAddress ?? item.address?.fullAddress ?? "",
+                       kind: CardFacts.placeKind(category: item.pointOfInterestCategory, isUserLocation: isUserLocation))
+    }
+
+    /// Initial compass bearing from `a` to `b`, radians clockwise from north.
+    static func bearing(from a: CLLocation, to b: CLLocation) -> Double {
+        let φ1 = a.coordinate.latitude * .pi / 180, φ2 = b.coordinate.latitude * .pi / 180
+        let Δλ = (b.coordinate.longitude - a.coordinate.longitude) * .pi / 180
+        return atan2(sin(Δλ) * cos(φ2), cos(φ1) * sin(φ2) - sin(φ1) * cos(φ2) * cos(Δλ))
+    }
 
     private static func transportType(_ s: String?) throws -> (String, MKDirectionsTransportType) {
         switch s?.lowercased() {

@@ -84,7 +84,7 @@ nonisolated enum CalendarTools {
                 ?? start.addingTimeInterval(Double(Tunables.defaultEventMinutes) * 60)
             guard end > start else { throw ToolError.badInput("end must be after start") }
             let location = a["location"] as? String, notes = a["notes"] as? String
-            let line = ChangeLine(text: "Add “\(title)” \(range(start, end, sep: "–"))", kind: .change)
+            let line = ChangeLine(text: "Add “\(title)” \(range(start, end, sep: "–"))", kind: .change, icon: .event)
             return .change(line, apply: {
                 let made = try await store.create(title: title, start: start, end: end, location: location, notes: notes)
                 return json(["created": event(made)])
@@ -132,7 +132,7 @@ nonisolated enum CalendarTools {
                 if notes != nil { parts.append("notes") }
                 text = "Change “\(old.title)” \(parts.joined(separator: ", ")) (this event only)"
             }
-            return .change(ChangeLine(text: text, kind: .change), apply: {
+            return .change(ChangeLine(text: text, kind: .change, icon: .event), apply: {
                 let made = try await store.update(id: id, title: title, start: start, end: end, location: location, notes: notes)
                 return json(["updated": event(made)])
             })
@@ -147,7 +147,7 @@ nonisolated enum CalendarTools {
             guard let short = a["id"] as? String, !short.isEmpty else { throw ToolError.badInput("id") }
             let id = try await store.fullID(short) // kept, so Confirm after the turn still finds the event
             let old = try await store.info(id: id)
-            let line = ChangeLine(text: "Delete “\(old.title)” \(format("EEE h:mm a", old.start)) (this event only)", kind: .delete)
+            let line = ChangeLine(text: "Delete “\(old.title)” \(format("EEE h:mm a", old.start)) (this event only)", kind: .delete, icon: .delete)
             return .change(line, apply: {
                 try await store.delete(id: id)
                 return json(["deleted": event(old)])
@@ -189,7 +189,8 @@ nonisolated enum CalendarTools {
             dayLabel: day, headline: fellBack ? Tunables.fallbackHeadline : found.isEmpty ? "No events" : found.count == 1 ? "1 event" : "\(found.count) events",
             events: found.prefix(Tunables.maxCardEvents).map {
                 CalendarCard.Event(title: $0.title, detail: ([$0.allDay ? "All day" : range($0.start, $0.end, sep: " – ", withDay: false)]
-                                                              + ($0.location.isEmpty ? [] : [$0.location])).joined(separator: " · "))
+                                                              + ($0.location.isEmpty ? [] : [$0.location])).joined(separator: " · "),
+                                   start: $0.start, end: $0.end, allDay: $0.allDay, colorHex: $0.colorHex, location: $0.location)
             })
         return .result(json: json(out), card: ResultCard(content: .calendar(card)))
     }

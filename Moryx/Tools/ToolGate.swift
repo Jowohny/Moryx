@@ -4,6 +4,8 @@ import os
 nonisolated struct PendingChange: Sendable {
     var line: ChangeLine
     var apply: @Sendable () async throws -> String
+    /// Makes the result card from what `apply` returned (live timer cards), if the tool has one.
+    var card: (@Sendable (String) async -> ResultCard?)? = nil
     /// The tool step showing this change, which waits until the confirm card resolves.
     var stepID: UUID? = nil
 }
@@ -65,7 +67,7 @@ nonisolated final class ToolGate: Sendable {
             case let .result(json, card):
                 if let card { state.withLock { $0.cards.append(card) } }
                 return finish(true, json, card: card)
-            case let .change(line, apply, _):
+            case let .change(line, apply, makeCard):
                 // A delete never runs without asking, whatever was saved.
                 if permission == .allow && tool.kind != .delete {
                     let allowed = state.withLock { s in
@@ -78,14 +80,17 @@ nonisolated final class ToolGate: Sendable {
                     }
                     do {
                         let result = try await apply()
-                        return Task.isCancelled ? cancelled : finish(true, result)
+                        if Task.isCancelled { return cancelled }
+                        let card = await makeCard?(result)
+                        if let card { state.withLock { $0.cards.append(card) } }
+                        return finish(true, result, card: card)
                     } catch {
                         // A failed apply gives its cap slot back deliberately: nothing changed.
                         state.withLock { $0.applied -= 1 }
                         throw error
                     }
                 }
-                state.withLock { $0.pending.append(PendingChange(line: line, apply: apply, stepID: id)) }
+                state.withLock { $0.pending.append(PendingChange(line: line, apply: apply, card: makeCard, stepID: id)) }
                 return finish(true, Self.json(["status": "pending", "change": line.text,
                                                "note": "Waiting for the user to confirm."]), pending: true)
             }

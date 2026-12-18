@@ -6,7 +6,7 @@ private nonisolated enum Tunables {
     static let maxReminders = 50
 }
 
-/// The Reminders family: list, add, complete and delete reminders. Results fill a List card.
+/// The Reminders family: list, add, complete and delete reminders. Lists fill a Reminders card.
 nonisolated enum RemindersTools {
     static func all(store: RemindersStore) -> [Tool] {
         [list(store), create(store), complete(store), delete(store)]
@@ -27,9 +27,10 @@ nonisolated enum RemindersTools {
             var out: [String: Any] = ["reminders": shown.map(reminder), "count": found.count]
             if found.count > shown.count { out["note"] = "Only the first \(shown.count) are listed." }
             if list == nil { out["lists"] = try await store.listNames() }
-            let card = ListCard(title: list ?? "Reminders",
-                                items: shown.map { .init(text: cardText($0), done: $0.completed) })
-            return .result(json: json(out), card: ResultCard(content: .list(card)))
+            let card = RemindersCard(list: list ?? "Reminders", items: shown.map {
+                .init(id: $0.fullID, title: $0.title, due: $0.due, dueHasTime: $0.dueHasTime, done: $0.completed)
+            })
+            return .result(json: json(out), card: ResultCard(content: .reminders(card)))
         }
     }
 
@@ -48,7 +49,7 @@ nonisolated enum RemindersTools {
             if let list { _ = try await store.listNames().first { $0.localizedCaseInsensitiveContains(list) }
                 .orThrow(ToolError.badInput("no reminder list called \(list)")) }
             let when = due.map { " · " + whenText($0, hasTime: hasTime) } ?? ""
-            let line = ChangeLine(text: "Remind “\(title)”\(when)\(list.map { " in \($0)" } ?? "")", kind: .change)
+            let line = ChangeLine(text: "Remind “\(title)”\(when)\(list.map { " in \($0)" } ?? "")", kind: .change, icon: .reminder)
             return .change(line, apply: {
                 let made = try await store.create(title: title, due: due, dueHasTime: hasTime, list: list, notes: notes)
                 return json(["created": reminder(made)])
@@ -65,7 +66,7 @@ nonisolated enum RemindersTools {
             let id = try await store.fullID(short) // kept, so Confirm after the turn still finds it
             let old = try await store.info(id: id)
             guard !old.completed else { throw ToolError.badInput("“\(old.title)” is already done") }
-            return .change(ChangeLine(text: "Complete “\(old.title)”", kind: .change), apply: {
+            return .change(ChangeLine(text: "Complete “\(old.title)”", kind: .change, icon: .reminder), apply: {
                 json(["completed": reminder(try await store.complete(id: id))])
             })
         }
@@ -79,7 +80,7 @@ nonisolated enum RemindersTools {
             guard let short = nonEmpty(a["id"]) else { throw ToolError.badInput("id") }
             let id = try await store.fullID(short)
             let old = try await store.info(id: id)
-            return .change(ChangeLine(text: "Delete reminder “\(old.title)”", kind: .delete), apply: {
+            return .change(ChangeLine(text: "Delete reminder “\(old.title)”", kind: .delete, icon: .delete), apply: {
                 try await store.delete(id: id)
                 return json(["deleted": reminder(old)])
             })
@@ -95,12 +96,8 @@ nonisolated enum RemindersTools {
         return out
     }
 
-    private static func cardText(_ r: ReminderInfo) -> String {
-        r.due.map { "\(r.title) · \(whenText($0, hasTime: r.dueHasTime))" } ?? r.title
-    }
-
     /// "Today 9 AM", "Tomorrow", "Fri Dec 19 3 PM".
-    private static func whenText(_ d: Date, hasTime: Bool) -> String {
+    static func whenText(_ d: Date, hasTime: Bool) -> String {
         let cal = Calendar.current
         let day = cal.isDateInToday(d) ? "Today" : cal.isDateInTomorrow(d) ? "Tomorrow"
             : d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())

@@ -22,6 +22,8 @@ nonisolated struct ContactInfo: Sendable {
     /// Month and day, and the year when it's known.
     var birthday: DateComponents?
     var address: String
+    /// The contact's small photo, when they have one.
+    var thumbnail: Data? = nil
 }
 
 /// What `create` and `update` write. Phones and emails are added; the rest replace what's there.
@@ -125,6 +127,7 @@ actor ContactsStore {
             CNContactIdentifierKey, CNContactGivenNameKey, CNContactMiddleNameKey, CNContactFamilyNameKey, CNContactNicknameKey,
             CNContactOrganizationNameKey,
             CNContactPhoneNumbersKey, CNContactEmailAddressesKey, CNContactBirthdayKey, CNContactPostalAddressesKey,
+            CNContactThumbnailImageDataKey,
         ] as [CNKeyDescriptor])
     }
 
@@ -172,7 +175,8 @@ actor ContactsStore {
                            address: c.postalAddresses.first.map {
                                CNPostalAddressFormatter.string(from: $0.value, style: .mailingAddress)
                                    .replacingOccurrences(of: "\n", with: ", ")
-                           } ?? "")
+                           } ?? "",
+                           thumbnail: c.isKeyAvailable(CNContactThumbnailImageDataKey) ? c.thumbnailImageData : nil)
     }
 }
 

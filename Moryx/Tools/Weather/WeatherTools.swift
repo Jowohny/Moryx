@@ -66,7 +66,11 @@ nonisolated enum WeatherTools {
                                temperature: isToday ? deg(current.temperature) : high,
                                condition: isToday ? current.condition.description : condition,
                                high: high, low: low,
-                               hourly: hours.map { .init(time: $0.date.formatted(hourText), temperature: deg($0.temperature)) })
+                               hourly: hours.enumerated().map { i, h in
+                                   .init(time: isToday && i == 0 ? "Now" : h.date.formatted(hourText), temperature: deg(h.temperature))
+                               },
+                               scene: CardFacts.weatherScene(isToday ? current.condition : today.condition),
+                               isDaylight: isToday ? current.isDaylight : true)
         return .result(json: encode(json), card: ResultCard(content: .weather(card)))
     }
 

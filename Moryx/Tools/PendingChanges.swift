@@ -11,7 +11,7 @@ import Foundation
 
     func add(_ changes: [PendingChange]) -> ConfirmCard {
         let card = ConfirmCard(id: UUID(), lines: changes.map {
-            ConfirmCard.Line(text: $0.line.text, kind: $0.line.kind, status: .waiting)
+            ConfirmCard.Line(text: $0.line.text, kind: $0.line.kind, status: .waiting, icon: $0.line.icon)
         }, resolved: false)
         batches[card.id] = changes
         return card
@@ -25,7 +25,10 @@ import Foundation
         var allDone = true
         for (index, change) in changes.enumerated() {
             var ok = true
-            do { _ = try await change.apply() } catch { ok = false }
+            do {
+                let result = try await change.apply()
+                if let card = await change.card?(result) { HarnessModel.shared.cards.append(card) }
+            } catch { ok = false }
             allDone = allDone && ok
             update(id) { $0.lines[index].status = ok ? .done : .failed }
             setStep(change.stepID) { $0.status = ok ? .done : .failed; if ok { $0.summary = TurnRunner.confirmedStep } }

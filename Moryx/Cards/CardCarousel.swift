@@ -44,7 +44,7 @@ struct CardCarousel: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: T.spacing) {
                     ForEach(cards) { card in
-                        cardView(card)
+                        Self.cardView(card)
                             .frame(width: cardWidth, height: height)
                             .environment(\.cardMayLoop, Self.mayLoop(card.id, page: page, first: cards.first?.id,
                                                                       reduceMotion: reduceMotion))
@@ -72,15 +72,19 @@ struct CardCarousel: View {
         .animation(.spring(duration: 0.4, bounce: 0.1), value: cards)
     }
 
+    /// The view for one card.
     @ViewBuilder
-    private func cardView(_ card: ResultCard) -> some View {
+    static func cardView(_ card: ResultCard) -> some View {
         switch card.content {
         case .calendar(let data): CalendarCardView(card: data)
         case .emailDraft(let data): EmailDraftCardView(card: data)
         case .weather(let data): WeatherCardView(card: data)
         case .list(let data): ListCardView(card: data)
-        case .travel, .places, .contacts, .reminders, .timer:
-            EmptyView() // drawn by the soft card views (later tasks)
+        case .travel(let data): TravelCardView(card: data)
+        case .places(let data): PlacesCardView(card: data)
+        case .contacts(let data): ContactsCardView(card: data)
+        case .reminders(let data): RemindersCardView(card: data)
+        case .timer(let data): TimerCardView(card: data)
         case .confirm(let data):
             ConfirmCardView(card: data,
                             onConfirm: { Task { await PendingChanges.shared.confirm(data.id) } },

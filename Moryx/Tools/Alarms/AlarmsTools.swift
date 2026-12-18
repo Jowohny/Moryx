@@ -24,8 +24,13 @@ nonisolated enum AlarmsTools {
             guard seconds >= 1 else { throw ToolError.badInput("give a duration: hours, minutes or seconds") }
             guard seconds <= Tunables.maxTimerHours * 3600 else { throw ToolError.badInput("timers can be at most 24 hours") }
             let label = text(a["label"]) ?? Tunables.defaultTimerLabel
-            let line = ChangeLine(text: "Start a \(durationText(seconds)) timer “\(label)”", kind: .change)
-            return .change(line, apply: { json(["started": alarm(try await store.startTimer(seconds: seconds, label: label))]) })
+            let line = ChangeLine(text: "Start a \(durationText(seconds)) timer “\(label)”", kind: .change, icon: .timer)
+            let started = Holder<AlarmInfo>()
+            return .change(line, apply: {
+                let info = try await store.startTimer(seconds: seconds, label: label)
+                started.value = info
+                return json(["started": alarm(info)])
+            }, card: { _ in started.value.map { ResultCard(content: .timer(timerCard($0, total: seconds))) } })
         }
     }
 
@@ -42,10 +47,13 @@ nonisolated enum AlarmsTools {
             let label = text(a["label"]) ?? Tunables.defaultAlarmLabel
             let when = weekdays.isEmpty ? dayTimeText(date)
                 : "\(date.formatted(.dateTime.hour().minute())) every \(weekdays.map(shortName).joined(separator: ", "))"
-            let line = ChangeLine(text: "Alarm “\(label)” \(when)", kind: .change)
+            let line = ChangeLine(text: "Alarm “\(label)” \(when)", kind: .change, icon: .alarm)
+            let set = Holder<AlarmInfo>()
             return .change(line, apply: {
-                json(["set": alarm(try await store.setAlarm(at: date, weekdays: weekdays, label: label))])
-            })
+                let info = try await store.setAlarm(at: date, weekdays: weekdays, label: label)
+                set.value = info
+                return json(["set": alarm(info)])
+            }, card: { _ in set.value.map { ResultCard(content: .timer(timerCard($0, total: 0, fallbackDate: date))) } })
         }
     }
 
@@ -54,7 +62,9 @@ nonisolated enum AlarmsTools {
              description: "List the timers and alarms Moryx has set, soonest first.",
              signature: "alarms_list({})", kind: .read, stepSummary: "Checking your alarms") { _ in
             let all = try await store.all()
-            return .result(json: json(["alarms": all.map(alarm), "count": all.count]), card: nil)
+            let next = all.first { ($0.firesAt ?? .distantPast) > .now }
+            return .result(json: json(["alarms": all.map(alarm), "count": all.count]),
+                           card: next.map { ResultCard(content: .timer(timerCard($0, total: 0))) })
         }
     }
 
@@ -67,7 +77,7 @@ nonisolated enum AlarmsTools {
             let id = try await store.fullIDString(short) // kept, so Confirm after the turn still finds it
             let old = try await store.info(id: id)
             let what = old.isTimer ? "timer" : "alarm"
-            return .change(ChangeLine(text: "Cancel \(what) “\(old.label)”", kind: .delete), apply: {
+            return .change(ChangeLine(text: "Cancel \(what) “\(old.label)”", kind: .delete, icon: .delete), apply: {
                 try await store.cancel(id: id)
                 return json(["cancelled": alarm(old)])
             })
@@ -75,6 +85,13 @@ nonisolated enum AlarmsTools {
     }
 
     // MARK: Output
+
+    /// The live card for a timer or alarm. A timer's `total` is its length (0 when unknown: the time left is used).
+    static func timerCard(_ a: AlarmInfo, total: TimeInterval, fallbackDate: Date? = nil) -> TimerCard {
+        let fire = a.firesAt ?? fallbackDate ?? .now
+        return TimerCard(kind: a.isTimer ? .timer : .alarm, label: a.label, total: total > 0 ? total : max(fire.timeIntervalSinceNow, 1),
+                         fireDate: fire, alarmID: a.fullID, paused: a.state == "paused", remainingWhenPaused: nil)
+    }
 
     private static func alarm(_ a: AlarmInfo) -> [String: Any] {
         var out: [String: Any] = ["id": a.id, "label": a.label, "kind": a.isTimer ? "timer" : "alarm", "state": a.state]

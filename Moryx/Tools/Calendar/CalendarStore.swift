@@ -20,6 +20,8 @@ nonisolated struct EventInfo: Sendable {
     var calendar: String
     var allDay: Bool
     var recurring: Bool
+    /// The calendar's colour (hex RGB), for the card.
+    var colorHex: UInt32 = 0xA8C5FF
 }
 
 /// EventKit behind an actor. Access is asked for the first time a tool runs.
@@ -152,6 +154,14 @@ actor CalendarStore {
         fullIDs[short] = full
         return EventInfo(id: short, title: e.title ?? "", start: e.startDate,
                   end: e.endDate, location: e.location ?? "", notes: e.notes ?? "", calendar: e.calendar?.title ?? "",
-                  allDay: e.isAllDay, recurring: e.hasRecurrenceRules)
+                  allDay: e.isAllDay, recurring: e.hasRecurrenceRules, colorHex: Self.hex(e.calendar?.cgColor))
+    }
+
+    /// A calendar colour as hex RGB (the default glacier when there's none).
+    private static func hex(_ color: CGColor?) -> UInt32 {
+        guard let c = color?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components,
+              c.count >= 3 else { return 0xA8C5FF }
+        func byte(_ v: CGFloat) -> UInt32 { UInt32((min(max(v, 0), 1) * 255).rounded()) }
+        return byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2])
     }
 }

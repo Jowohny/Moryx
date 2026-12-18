@@ -17,12 +17,17 @@ nonisolated struct ReminderInfo: Sendable {
     var list: String
     var notes: String
     var completed: Bool
+    /// The long calendarItemIdentifier, for the card (its taps outlive the turn's short ids).
+    var fullID: String = ""
 }
 
 private nonisolated struct Fetched: @unchecked Sendable { let items: [EKReminder] }
 
 /// EventKit reminders behind an actor. Access is asked for the first time a tool runs.
 actor RemindersStore {
+    /// The one the tools and the card's checkboxes share.
+    static let shared = RemindersStore()
+
     private let store = EKEventStore()
     /// Short ids handed to the 8B ("r1"), valid only in the tool turn that handed them out (`ToolTurn.id`),
     /// like the calendar's: the 8B copies long ids badly.
@@ -98,6 +103,19 @@ actor RemindersStore {
         return info(r)
     }
 
+    /// Ticks or unticks a reminder by its long id (the card's checkbox).
+    func setCompleted(fullID: String, _ done: Bool) async throws -> ReminderInfo {
+        try await ensureAccess()
+        guard let r = store.calendarItem(withIdentifier: fullID) as? EKReminder else {
+            throw ToolError.failed(Tunables.unknownIDMessage)
+        }
+        r.isCompleted = done
+        try store.save(r, commit: true)
+        // Not through info(_:): a tap outside the turn mustn't reset the turn's short ids.
+        return ReminderInfo(id: fullID, title: r.title ?? "", due: nil, dueHasTime: false, list: r.calendar?.title ?? "",
+                            notes: r.notes ?? "", completed: r.isCompleted, fullID: fullID)
+    }
+
     func delete(id: String) async throws {
         try store.remove(try await reminder(id), commit: true)
     }
@@ -146,6 +164,6 @@ actor RemindersStore {
         let comps = r.dueDateComponents
         return ReminderInfo(id: short, title: r.title ?? "", due: comps?.date ?? comps.flatMap { Calendar.current.date(from: $0) },
                             dueHasTime: comps?.hour != nil, list: r.calendar?.title ?? "", notes: r.notes ?? "",
-                            completed: r.isCompleted)
+                            completed: r.isCompleted, fullID: full)
     }
 }

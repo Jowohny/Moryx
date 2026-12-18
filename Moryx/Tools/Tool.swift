@@ -48,8 +48,8 @@ enum ToolRegistry {
     /// Tools by family name.
     static let families: [String: [Tool]] = ["Calendar": CalendarTools.all(store: CalendarStore()),
                                                    "Weather": WeatherTools.all(),
-                                                   "Reminders": RemindersTools.all(store: RemindersStore()),
-                                                   "Alarms": AlarmsTools.all(store: AlarmsStore()),
+                                                   "Reminders": RemindersTools.all(store: .shared),
+                                                   "Alarms": AlarmsTools.all(store: .shared),
                                                    "Contacts": ContactsTools.all(store: ContactsStore()),
                                                    "Maps": MapsTools.all(),
                                                    "Messages": MessagesTools.all(contacts: ContactsStore())]
@@ -60,4 +60,9 @@ enum ToolRegistry {
     static func enabled(_ p: ToolPermissions, among tools: [Tool]) -> [Tool] {
         tools.filter { p.familyOn($0.family) && p.permission($0) != .off }
     }
+}
+
+/// A value handed from a change's `apply` to its `card` maker (they run one after the other, never together).
+nonisolated final class Holder<T: Sendable>: @unchecked Sendable {
+    var value: T?
 }
