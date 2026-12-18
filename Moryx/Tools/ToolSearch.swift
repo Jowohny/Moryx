@@ -4,10 +4,25 @@ import Foundation
 private nonisolated enum Tunables {
     /// A tool scoring at least this against any part of the request goes on the shortlist (and marks its family).
     static let shortlistMinScore: Float = 0.55
-    /// A best score at least this makes it a tools turn even when d1 says answer or think.
+    /// A best score at least this makes it a tools turn even when d1 says answer or think…
     static let strongMatchScore: Float = 0.61
+    /// …unless d1 is this sure it's a plain answer: small talk scores up to ~0.64 against the Messages tools
+    /// ("Good morning!" 0.62, "Hey, how are you?" 0.61)…
+    static let confidentAnswer = 0.9
+    /// …but a best score this high overrides d1 whatever it says.
+    static let certainMatchScore: Float = 0.70
     static let maxFamilies = 3
     static let maxShortlistTools = 12
+    /// Description vectors kept across launches (each takes ~130 ms on the CPU). A new model or compute unit means
+    /// new vectors: bump `vectorsVersion`.
+    static let vectorsFile = URL.cachesDirectory.appending(path: "tool-vectors.json")
+    static let vectorsVersion = "qwen3-embedding-0.6b-8bit-cpu-1"
+}
+
+/// What `tool-vectors.json` holds: vectors by the exact text embedded ("Family: description").
+private nonisolated struct SavedVectors: Codable {
+    var version: String
+    var vectors: [String: [Float]]
 }
 
 nonisolated struct Shortlist: Sendable {
@@ -23,27 +38,54 @@ actor ToolSearch {
     static let shared = ToolSearch()
 
     nonisolated static var strongMatchScore: Float { Tunables.strongMatchScore }
+    nonisolated static var certainMatchScore: Float { Tunables.certainMatchScore }
 
-    /// Description vectors by `name + description.hashValue`.
-    private var cache: [String: [Float]] = [:]
+    /// Description vectors by the text embedded; read from disk on first use, written back when one is added.
+    private var cache: [String: [Float]]?
 
     func shortlist(_ request: String, among tools: [Tool]) async throws -> Shortlist {
         let engine = EmbedEngine.shared
         var partVectors: [[Float]] = []
         for part in Self.parts(request) { partVectors.append(try await engine.embed(part, query: true)) }
         var scores: [String: Float] = [:]
-        for tool in tools {
-            let key = tool.name + String(tool.description.hashValue)
-            let vector: [Float]
-            if let cached = cache[key] { vector = cached } else {
-                vector = try await engine.embed("\(tool.family): \(tool.description)", query: false)
-                cache[key] = vector
-            }
+        for (tool, vector) in zip(tools, try await vectors(tools)) {
             scores[tool.name] = partVectors.map { EmbedEngine.cosine($0, vector) }.max() ?? 0
         }
         let picked = Self.select(scores: scores, tools: tools, minScore: Tunables.shortlistMinScore,
                                  maxFamilies: Tunables.maxFamilies, maxTools: Tunables.maxShortlistTools)
         return Shortlist(tools: picked, scores: scores, best: scores.values.max() ?? 0)
+    }
+
+    /// Embeds any description not saved yet (all of them once, ~3 s), so the first turn doesn't wait for it.
+    func warm(_ tools: [Tool]) async throws { _ = try await vectors(tools) }
+
+    /// How many description vectors are saved on disk (for the self-test).
+    nonisolated static func savedVectorCount() -> Int {
+        (try? JSONDecoder().decode(SavedVectors.self, from: Data(contentsOf: Tunables.vectorsFile)))?.vectors.count ?? 0
+    }
+
+    /// Each tool's description vector, in order: from memory, from disk, or embedded now and saved.
+    private func vectors(_ tools: [Tool]) async throws -> [[Float]] {
+        var all = cache ?? {
+            guard let saved = try? JSONDecoder().decode(SavedVectors.self, from: Data(contentsOf: Tunables.vectorsFile)),
+                  saved.version == Tunables.vectorsVersion else { return [:] }
+            return saved.vectors
+        }()
+        var added = false
+        var out: [[Float]] = []
+        for tool in tools {
+            let text = "\(tool.family): \(tool.description)"
+            if let v = all[text] { out.append(v); continue }
+            let v = try await EmbedEngine.shared.embed(text, query: false)
+            all[text] = v
+            out.append(v)
+            added = true
+        }
+        cache = all
+        if added, let data = try? JSONEncoder().encode(SavedVectors(version: Tunables.vectorsVersion, vectors: all)) {
+            try? data.write(to: Tunables.vectorsFile, options: .atomic)
+        }
+        return out
     }
 
     /// The whole request first, then its parts split on "and"/"then" and , . ; (so "add lunch and the weather"
@@ -76,9 +118,12 @@ actor ToolSearch {
     /// tools or the best match is strong.
     nonisolated static func isToolsTurn(probabilities: [Double], best: Float,
                                         shortlistEmpty: Bool) -> (yes: Bool, reason: String) {
-        if shortlistEmpty { return (false, "no tools match") }
+        if shortlistEmpty { return (false, String(format: "no tools match (best %.2f)", best)) }
         if probabilities.count == 3, probabilities[1] == probabilities.max() { return (true, "d1") }
-        if best >= Tunables.strongMatchScore { return (true, String(format: "match %.2f", best)) }
+        let sureAnswer = probabilities.count == 3 && probabilities[0] >= Tunables.confidentAnswer
+        if best >= Tunables.certainMatchScore || (best >= Tunables.strongMatchScore && !sureAnswer) {
+            return (true, String(format: "match %.2f", best))
+        }
         return (false, "d1 \(probabilities.map { String(format: "%.2f", $0) })")
     }
 }

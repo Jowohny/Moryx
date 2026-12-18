@@ -65,7 +65,7 @@ nonisolated final class ToolGate: Sendable {
             case let .result(json, card):
                 if let card { state.withLock { $0.cards.append(card) } }
                 return finish(true, json, card: card)
-            case let .change(line, apply):
+            case let .change(line, apply, _):
                 // A delete never runs without asking, whatever was saved.
                 if permission == .allow && tool.kind != .delete {
                     let allowed = state.withLock { s in

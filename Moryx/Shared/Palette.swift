@@ -13,6 +13,13 @@ enum Palette {
     static let glacier = Color(hex: glacierHex)
     static let amber = Color(hex: amberHex)
     static let sage = Color(hex: sageHex)
+    /// Soft cards: dark outlines and door/window fills, the deeper blue of shaded sides, and lit windows.
+    static let inkHex: UInt32 = 0x2B3654
+    static let deepHex: UInt32 = 0x5D74B0
+    static let creamHex: UInt32 = 0xFFE7C7
+    static let ink = Color(hex: inkHex)
+    static let deep = Color(hex: deepHex)
+    static let cream = Color(hex: creamHex)
     /// Background behind the harness.
     static let background = Color.black
 }

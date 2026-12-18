@@ -10,13 +10,16 @@ nonisolated enum ToolPermission: String, CaseIterable, Sendable { case off, askF
 nonisolated struct ChangeLine: Codable, Hashable, Sendable {
     var text: String
     var kind: ToolKind
+    var icon: ChangeIcon = .other
 }
 
 /// What a tool's `prepare` returns: a finished read, or a change that waits for the gate to apply it.
 nonisolated enum Prepared: Sendable {
     case result(json: String, card: ResultCard?)
-    /// `apply` performs the change and returns a JSON result.
-    case change(ChangeLine, apply: @Sendable () async throws -> String)
+    /// `apply` performs the change and returns a JSON result; `card`, given that result, makes the card shown
+    /// once the change has run (a live timer).
+    case change(ChangeLine, apply: @Sendable () async throws -> String,
+                card: (@Sendable (String) async -> ResultCard?)? = nil)
 }
 
 /// Its message goes back to the 8B.

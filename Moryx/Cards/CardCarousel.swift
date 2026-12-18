@@ -71,6 +71,8 @@ struct CardCarousel: View {
         case .emailDraft(let data): EmailDraftCardView(card: data)
         case .weather(let data): WeatherCardView(card: data)
         case .list(let data): ListCardView(card: data)
+        case .travel, .places, .contacts, .reminders, .timer:
+            EmptyView() // drawn by the soft card views (later tasks)
         case .confirm(let data):
             ConfirmCardView(card: data,
                             onConfirm: { Task { await PendingChanges.shared.confirm(data.id) } },
