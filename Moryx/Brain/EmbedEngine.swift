@@ -6,7 +6,10 @@ import Tokenizers
 private nonisolated enum Tunables {
     /// Qwen3-Embedding puts a task instruction before queries only; documents (tool descriptions) go in bare.
     static let queryInstruction = "Instruct: Find the tools an assistant needs for this request\nQuery: "
-    static let computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+    /// The CPU, full time: on some launches the Neural Engine copy came out broken (a ~60 s load at ~2.2 GB, then
+    /// vectors near 0, so no tool matched). The CPU copy is always right, loads in ~2 s at ~165 MB, and takes
+    /// ~130 ms an embedding instead of ~17 (tool descriptions are saved to disk, see `ToolSearch`).
+    static let computeUnits: MLComputeUnits = .cpuOnly
 }
 
 nonisolated enum EmbedError: LocalizedError {
@@ -19,7 +22,7 @@ nonisolated enum EmbedError: LocalizedError {
     }
 }
 
-/// Tool retrieval: Qwen3-Embedding-0.6B (8-bit Core ML) on the Neural Engine. Turns a request or a tool
+/// Tool retrieval: Qwen3-Embedding-0.6B (8-bit Core ML) on the CPU. Turns a request or a tool
 /// description into a 1024-number vector; tools whose vectors point the same way as the request's are the
 /// likely ones. The package pools the last token and L2-normalizes, so a dot product is the cosine.
 actor EmbedEngine {
@@ -39,7 +42,7 @@ actor EmbedEngine {
     /// callers would each load a full copy).
     private var loading: Task<Void, Error>?
 
-    /// Compiles the downloaded package on first use, then loads it onto the Neural Engine.
+    /// Compiles the downloaded package on first use, then loads it onto the CPU.
     func load() async throws {
         if isLoaded { return }
         if let loading { return try await loading.value }
@@ -88,7 +91,9 @@ actor EmbedEngine {
         // MLModel isn't Sendable; it is only ever used from this actor.
         nonisolated(unsafe) let model = model!
         let output = try await model.prediction(from: input).featureValue(for: "embedding")!.multiArrayValue!
-        return (0..<output.count).map { output[$0].floatValue }
+        let vector = (0..<output.count).map { output[$0].floatValue }
+        if vector.contains(where: { !$0.isFinite }) { BrainEvents.note("tool finder: non-finite embedding for \(text.prefix(60))") }
+        return vector
     }
 
     static func cosine(_ a: [Float], _ b: [Float]) -> Float {

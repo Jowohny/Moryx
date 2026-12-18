@@ -109,13 +109,14 @@ final class BrainEngine {
         endBackgroundGrace()
     }
 
-    /// After a download finishes: do d1's and the tool finder's slow first load (the Neural Engine compiles
-    /// them, about a minute after an install) now, so turning Moryx on later is quick. They stay loaded.
+    /// After a download finishes: do d1's and the tool finder's slow first load (d1's Neural Engine compile, about
+    /// a minute after an install; the tool finder's description vectors) now, so turning Moryx on later is quick. They stay loaded.
     /// If Moryx is already on without the 8B (it was still downloading), reload so the 8B comes in too.
     func prepareAfterDownload() {
         system2Missing = !ModelStore.isReady(ModelStore.system2)
         Task {
             try? await EmbedEngine.shared.load()
+            try? await ToolSearch.shared.warm(ToolRegistry.families.values.flatMap { $0 })
             try? await D1Engine.shared.load()
             let d1 = await D1Engine.shared.isLoaded, embed = await EmbedEngine.shared.isLoaded
             system1Ready = d1 && embed
@@ -193,6 +194,8 @@ final class BrainEngine {
                 try Task.checkCancellation()
                 report(embed: 1)
                 BrainEvents.note("tool finder loaded")
+                try await ToolSearch.shared.warm(ToolRegistry.families.values.flatMap { $0 })
+                try Task.checkCancellation()
             }
             if loadD1 {
                 try await D1Engine.shared.load()

@@ -7,6 +7,9 @@ private nonisolated enum Tunables {
     /// A run's JSON result is cut to this many characters before it goes back to the 8B, so a month of events
     /// can't overflow the 8192-token context.
     static let maxResultChars = 2000
+    /// Every round of a tools turn thinks at least this much. Low (64 tokens) cut the 8B off mid-decision: it then
+    /// wrote the call's arguments as JSON or prose, or picked the wrong tool.
+    static let minEffort: Effort = .medium
 }
 
 nonisolated struct CodeModeRequest: Sendable {
@@ -54,8 +57,10 @@ nonisolated enum CodeMode {
             events(.round(rounds))
             let round: (text: String, shown: String)
             do {
-                round = try await generateRound(messages, effort: rounds == 1 ? req.effort : .low,
-                                                maxTokens: req.effort.maxTokens, generate: generate, events: events)
+                let effort = rounds == 1 ? max(req.effort, Tunables.minEffort) : Tunables.minEffort
+                round = try await generateRound(messages, effort: effort,
+                                                maxTokens: max(req.effort, Tunables.minEffort).maxTokens,
+                                                generate: generate, events: events)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
