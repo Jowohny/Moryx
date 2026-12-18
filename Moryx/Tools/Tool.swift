@@ -47,7 +47,8 @@ enum ToolRegistry {
                                                    "Weather": WeatherTools.all(),
                                                    "Reminders": RemindersTools.all(store: RemindersStore()),
                                                    "Alarms": AlarmsTools.all(store: AlarmsStore()),
-                                                   "Contacts": ContactsTools.all(store: ContactsStore())]
+                                                   "Contacts": ContactsTools.all(store: ContactsStore()),
+                                                   "Maps": MapsTools.all()]
 
     static func enabled(_ p: ToolPermissions) -> [Tool] { enabled(p, among: families.values.flatMap { $0 }) }
 

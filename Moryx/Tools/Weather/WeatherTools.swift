@@ -1,6 +1,4 @@
-import CoreLocation
 import Foundation
-import MapKit
 import WeatherKit
 
 // MARK: - Tunables
@@ -8,8 +6,6 @@ private nonisolated enum Tunables {
     /// Hours on the card: from now for today; at these hours for another day.
     static let cardHours = 6
     static let otherDayHours = [9, 12, 15, 18, 21]
-    /// How long to wait for a current location fix.
-    static let locationTimeout: Duration = .seconds(8)
 }
 
 /// The Weather family: Apple WeatherKit for a named place, or where you are.
@@ -25,7 +21,7 @@ nonisolated enum WeatherTools {
             let a = try args(input)
             let day = try forecastDay(a["day"] as? String)
             let place = (a["place"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            let (location, name) = place.isEmpty ? try await here() : try await geocode(place)
+            let (location, name) = place.isEmpty ? try await Places.here() : try await Places.geocode(place)
             let weather: (CurrentWeather, Forecast<HourWeather>, Forecast<DayWeather>)
             do {
                 weather = try await WeatherService.shared.weather(for: location, including: .current, .hourly, .daily)
@@ -80,41 +76,6 @@ nonisolated enum WeatherTools {
     }
     private static var usesFahrenheit: Bool { Locale.current.measurementSystem == .us }
     private static var unitSymbol: String { usesFahrenheit ? "°F" : "°C" }
-
-    // MARK: Place
-
-    private static func geocode(_ place: String) async throws -> (CLLocation, String) {
-        guard let request = MKGeocodingRequest(addressString: place),
-              let item = try? await request.mapItems.first else {
-            throw ToolError.badInput("couldn't find a place called \(place)")
-        }
-        return (item.location, item.addressRepresentations?.cityName ?? item.name ?? place)
-    }
-
-    /// Where the user is (asks for location permission the first time).
-    private static func here() async throws -> (CLLocation, String) {
-        let session = CLServiceSession(authorization: .whenInUse)
-        defer { session.invalidate() }
-        let fix = try await withThrowingTaskGroup(of: CLLocation?.self) { group in
-            group.addTask {
-                for try await update in CLLocationUpdate.liveUpdates() {
-                    if let location = update.location { return location }
-                    if update.authorizationDenied || update.authorizationDeniedGlobally || update.authorizationRestricted {
-                        throw ToolError.failed("location access is off: ask the user for a place, or to allow location in Settings › Moryx")
-                    }
-                }
-                return nil
-            }
-            group.addTask { try await Task.sleep(for: Tunables.locationTimeout); return nil }
-            let first = try await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-        guard let fix else { throw ToolError.failed("couldn't get the user's location; ask them for a place") }
-        let name = await (try? MKReverseGeocodingRequest(location: fix)?.mapItems.first)
-            .flatMap { $0?.addressRepresentations?.cityName ?? $0?.name } ?? "Your location"
-        return (fix, name)
-    }
 
     // MARK: Input
 
