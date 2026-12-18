@@ -29,6 +29,7 @@ struct DebugPanel: View {
     @State private var calendarStatus = CalendarStore.statusText
     @State private var remindersStatus = RemindersStore.statusText
     @State private var alarmsStatus = AlarmsStore.statusText
+    @State private var contactsStatus = ContactsStore.statusText
 
     @ViewBuilder private var toolsSection: some View {
         let families = ToolRegistry.families.sorted { $0.key < $1.key }
@@ -42,6 +43,9 @@ struct DebugPanel: View {
                 }
                 Button("Grant alarms access (\(alarmsStatus))") {
                     Task { _ = await AlarmsStore.requestAccess(); alarmsStatus = AlarmsStore.statusText }
+                }
+                Button("Grant contacts access (\(contactsStatus))") {
+                    Task { _ = await ContactsStore.requestAccess(); contactsStatus = ContactsStore.statusText }
                 }
                 ForEach(families, id: \.key) { family, tools in
                     Toggle(family, isOn: Binding(get: { toolPermissions.familyOn(family) },
