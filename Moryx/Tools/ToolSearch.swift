@@ -30,6 +30,8 @@ nonisolated struct Shortlist: Sendable {
     /// Each tool's best score over the request's parts.
     var scores: [String: Float]
     var best: Float
+    /// For each part of a split request (not the whole), the family of its best tool, nil under the shortlist bar.
+    var partFamilies: [String?] = []
 }
 
 /// Finds the tools a request may need: embeds the request and each of its parts, compares them with the tool
@@ -51,12 +53,19 @@ actor ToolSearch {
         var partVectors: [[Float]] = []
         for part in Self.parts(request) { partVectors.append(try await engine.embed(part, query: true)) }
         var scores: [String: Float] = [:]
-        for (tool, vector) in zip(tools, try await vectors(tools)) {
+        let toolVectors = try await vectors(tools)
+        for (tool, vector) in zip(tools, toolVectors) {
             scores[tool.name] = partVectors.map { EmbedEngine.cosine($0, vector) }.max() ?? 0
         }
         let picked = Self.select(scores: scores, tools: tools, minScore: Tunables.shortlistMinScore,
                                  maxFamilies: Tunables.maxFamilies, maxTools: Tunables.maxShortlistTools)
-        return Shortlist(tools: picked, scores: scores, best: scores.values.max() ?? 0)
+        // A condition clause ("if it's sunny") names no request of its own, so it points at no family.
+        let partFamilies: [String?] = zip(Self.parts(request), partVectors).dropFirst().map { text, part in
+            guard !Self.isConditionPart(text) else { return nil }
+            let best = zip(tools, toolVectors).map { ($0.family, EmbedEngine.cosine(part, $1)) }.max { $0.1 < $1.1 }
+            return best.flatMap { $0.1 >= Tunables.shortlistMinScore ? $0.0 : nil }
+        }
+        return Shortlist(tools: picked, scores: scores, best: scores.values.max() ?? 0, partFamilies: partFamilies)
     }
 
     /// Embeds any description not saved yet (all of them once, ~3 s), so the first turn doesn't wait for it.
@@ -93,6 +102,11 @@ actor ToolSearch {
 
     /// The whole request first, then its parts split on "and"/"then" and , . ; (so "add lunch and the weather"
     /// can match tools for each half). Empty parts and duplicates are dropped.
+    /// A part that is only a condition: "if …", "unless …", "but only if …", "when …".
+    nonisolated static func isConditionPart(_ part: String) -> Bool {
+        part.range(of: #"^(but\s+)?(only\s+)?(if|unless|when)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     nonisolated static func parts(_ request: String) -> [String] {
         let mark = "\u{1}"
         let whole = request.trimmingCharacters(in: .whitespacesAndNewlines)

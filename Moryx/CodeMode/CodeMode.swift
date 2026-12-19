@@ -20,6 +20,9 @@ nonisolated struct CodeModeRequest: Sendable {
     var effort: Effort
     var now: Date
     var timeZone: TimeZone
+    /// A planned step: answering in round 1 without calling a tool earns one nudge to call it (a step once said
+    /// "I've drafted the text message" and drafted nothing).
+    var mustTryTools = false
 }
 
 nonisolated enum CodeModeEvent: Sendable {
@@ -70,8 +73,24 @@ nonisolated enum CodeMode {
             var reply = CodeBlock.read(round.text)
             // The 8B sometimes writes a tool's arguments as bare JSON instead of calling it (after its thinking
             // budget runs out): that's no answer, so it hears why and calls again.
+            // …unless the arguments fit exactly one shortlisted tool: then that's the call it meant (a step texting
+            // a summary wrote {"to","body"} four rounds running and never drafted the message).
+            // A call written as a plain line ("Message_draft({…})"): run it.
+            if reply == .answer, let code = bareCall(round.shown, tools: req.tools) {
+                reply = .code(code, echo: CodeModePrompt.codeMessage(code))
+            }
             if reply == .answer, isBareJSONObject(round.shown) {
-                reply = .unreadable("you wrote JSON arguments without calling a tool; call the tool, or answer in plain words")
+                if let code = inferredCall(round.shown, tools: req.tools) {
+                    reply = .code(code, echo: CodeModePrompt.codeMessage(code))
+                } else {
+                    reply = .unreadable("you wrote JSON arguments without calling a tool; call the tool, or answer in plain words")
+                }
+            } else if case .code(let code, _) = reply, isBareJSONObject(code), let call = inferredCall(code, tools: req.tools) {
+                reply = .code(call, echo: CodeModePrompt.codeMessage(call)) // a ```json block run as JavaScript is a syntax error
+            }
+            if reply == .answer, req.mustTryTools, rounds == 1 {
+                reply = .unreadable("you answered without calling a tool, so nothing was done; if this step needs a tool "
+                                    + "(a lookup, a draft, a change), call it now, otherwise give your answer again")
             }
             if reply == .answer {
                 return CodeModeResult(reply: round.shown.trimmingCharacters(in: .whitespacesAndNewlines), rounds: rounds)
@@ -101,6 +120,35 @@ nonisolated enum CodeMode {
                 messages.append(ChatMessage(role: .user, content: CodeModePrompt.answerNow))
             }
         }
+    }
+
+    /// `return await <tool>(<json>);` when a bare JSON object fits exactly one tool's signature: every key is one of
+    /// its arguments and every required (un-?'d) argument is there. Ambiguous or no fit: nil.
+    static func inferredCall(_ text: String, tools: [Tool]) -> String? {
+        let json = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isBareJSONObject(json), let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        else { return nil }
+        let keys = Set(object.keys)
+        let fits = tools.filter { tool in
+            guard let open = tool.signature.firstIndex(of: "{"), let close = tool.signature.lastIndex(of: "}") else { return false }
+            let params = tool.signature[tool.signature.index(after: open)..<close]
+            let names = params.matches(of: /(\w+)(\??):/).map { (String($0.1), $0.2.isEmpty) }
+            return keys.isSubset(of: Set(names.map(\.0))) && Set(names.filter(\.1).map(\.0)).isSubset(of: keys)
+        }
+        guard fits.count == 1, let tool = fits.first else { return nil }
+        return "return await \(tool.name)(\(json));"
+    }
+
+    /// `return await <tool>(…);` for a line that is only a call to a shortlisted tool (any case, `await` optional,
+    /// object argument). A call inside a sentence doesn't count.
+    static func bareCall(_ text: String, tools: [Tool]) -> String? {
+        for line in text.split(separator: "\n") {
+            let l = line.trimmingCharacters(in: .whitespaces)
+            guard let m = l.wholeMatch(of: /(?:await\s+)?([A-Za-z_]\w*)\((\{.*\})\)\s*;?/),
+                  let tool = tools.first(where: { $0.name.caseInsensitiveCompare(String(m.1)) == .orderedSame }) else { continue }
+            return "return await \(tool.name)(\(m.2));"
+        }
+        return nil
     }
 
     private static func isBareJSONObject(_ text: String) -> Bool {

@@ -67,6 +67,8 @@ nonisolated struct LastTurn: Sendable {
     var toolLines: [String] = []
     /// Tool families the calls used.
     var families: [String] = []
+    /// The steps of a multi-step request (`StepPlanner`), each already recorded in conversation memory.
+    var steps: [String] = []
     /// Each tool call with its outcome, "calendar_list_events ✓".
     var calls: [String] = []
     /// A conditional request's check: "met", "not met: <why>", or "" when there was none.
@@ -186,7 +188,14 @@ final class TurnRunner {
                 record.reply = Tunables.notLoadedLine
                 model.caption = Caption(speaker: .moryx, text: record.reply)
             } else if let shortlist {
-                try await toolsTurn(request, shortlist: shortlist, id: id, record: &record)
+                // Parts pointing at different families: the 8B splits the request, and each step runs on its own.
+                let steps = StepPlanner.needsPlan(partFamilies: shortlist.partFamilies) ? try await planSteps(request) : [request]
+                try Task.checkCancellation()
+                if steps.count > 1 {
+                    try await stepsTurn(steps, id: id, record: &record)
+                } else {
+                    try await toolsTurn(request, shortlist: shortlist, id: id, record: &record)
+                }
             } else {
                 let engine = System2Engine.shared
                 var filter = ThinkFilter()
@@ -218,9 +227,12 @@ final class TurnRunner {
         guard !Task.isCancelled, turnID == id else { return }
         model.state = .listening
         last = record
-        // What Moryx said is the caption (the pending and draft lines replace the 8B's words).
-        ConversationMemory.shared.record(MemoryTurn(date: .now, request: request, reply: model.caption?.text ?? record.reply,
-                                                    tools: record.toolLines, families: record.families, outcome: nil))
+        // What Moryx said is the caption (the pending and draft lines replace the 8B's words). A multi-step
+        // request's steps are in memory already.
+        if record.steps.isEmpty {
+            ConversationMemory.shared.record(MemoryTurn(date: .now, request: request, reply: model.caption?.text ?? record.reply,
+                                                        tools: record.toolLines, families: record.families, outcome: nil))
+        }
         completedTurns += 1
         isRunning = false
         task = nil
@@ -230,13 +242,83 @@ final class TurnRunner {
     /// Code mode: the 8B writes JavaScript over the shortlisted tools, the gate runs each call, and steps, cards
     /// and the caption follow along. Ask-first changes end up on one confirm card.
     private func toolsTurn(_ request: String, shortlist: Shortlist, id: UUID, record: inout LastTurn) async throws {
+        let pending = try await runStep(request, shortlist: shortlist, id: id, maxChanges: ToolPermissions.shared.maxChangesPerTurn,
+                                        record: &record)
+        addConfirmCard(pending)
+    }
+
+    /// A multi-step request: each step gets its own shortlist, code-mode run and condition, and goes into memory
+    /// before the next runs (so "the summary from step 1" is there). The change cap is shared; all waiting changes
+    /// end up on one confirm card.
+    private func stepsTurn(_ steps: [String], id: UUID, record: inout LastTurn) async throws {
+        let model = HarnessModel.shared, memory = ConversationMemory.shared
+        let enabled = ToolRegistry.enabled(ToolPermissions.shared)
+        var pending: [PendingChange] = [], replies: [String] = []
+        var changesLeft = ToolPermissions.shared.maxChangesPerTurn
+        var earlier: [String] = [] // what earlier steps' tools found and said, for a later step's condition
+        record.steps = steps
+        for (i, step) in steps.enumerated() {
+            try Task.checkCancellation()
+            guard turnID == id else { throw CancellationError() }
+            BrainEvents.note("step \(i + 1)/\(steps.count): \(step)")
+            let found = try await ToolSearch.shared.shortlist(step, among: enabled)
+            var stepRecord = LastTurn(request: step)
+            stepRecord.effort = record.effort
+            var got: [PendingChange] = []
+            if found.tools.isEmpty {
+                stepRecord.reply = "I couldn't find a tool for that."
+            } else {
+                got = try await runStep(step, shortlist: found, id: id, maxChanges: max(changesLeft, 0),
+                                        earlierFindings: earlier, isStep: true, record: &stepRecord)
+            }
+            changesLeft -= got.count
+            pending += got
+            record.calls += stepRecord.calls
+            record.toolLines += stepRecord.toolLines
+            record.families = Array(Set(record.families + stepRecord.families)).sorted()
+            record.rounds += stepRecord.rounds
+            record.shortlist += stepRecord.shortlist
+            if record.error == nil { record.error = stepRecord.error }
+            if !stepRecord.condition.isEmpty { record.condition = stepRecord.condition }
+            if record.thinkTokens == 0 { (record.thinkTokens, record.ttftMs, record.tokensPerSecond) =
+                (stepRecord.thinkTokens, stepRecord.ttftMs, stepRecord.tokensPerSecond) }
+            let said = stepRecord.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !said.isEmpty { replies.append(said) }
+            earlier += stepRecord.toolLines + (said.isEmpty ? [] : ["Step \(i + 1) (\(step)) said: \(said)"])
+            memory.record(MemoryTurn(date: .now, request: step, reply: said, tools: stepRecord.toolLines,
+                                     families: stepRecord.families, outcome: got.isEmpty ? nil : ConversationMemory.waiting))
+        }
+        record.reply = replies.joined(separator: " ")
+        if !pending.isEmpty {
+            addConfirmCard(pending)
+        } else if model.cards.contains(where: { if case .emailDraft = $0.content { true } else { false } }) {
+            model.caption = Caption(speaker: .moryx, text: Tunables.draftLine)
+        } else {
+            show(record.reply)
+        }
+    }
+
+    /// Ask-first changes from every step of the turn, on one confirm card.
+    private func addConfirmCard(_ pending: [PendingChange]) {
+        guard !pending.isEmpty else { return }
+        let model = HarnessModel.shared
+        model.caption = Caption(speaker: .moryx, text: Tunables.pendingLine)
+        model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(pending))))
+    }
+
+    /// One code-mode run over `shortlist`: steps, cards and the caption follow along, a conditional request's
+    /// changes go if its condition isn't met. Returns the changes waiting on the confirm card (not added yet).
+    /// `record` gathers calls, rounds and tool lines across steps.
+    private func runStep(_ request: String, shortlist: Shortlist, id: UUID, maxChanges: Int,
+                         earlierFindings: [String] = [], isStep: Bool = false,
+                         record: inout LastTurn) async throws -> [PendingChange] {
         let model = HarnessModel.shared, permissions = ToolPermissions.shared, engine = System2Engine.shared
         let (stream, events) = AsyncStream.makeStream(of: TurnEvent.self)
         defer { events.finish() }
         let gate = ToolGate(tools: shortlist.tools,
                             permissions: Dictionary(shortlist.tools.map { ($0.name, permissions.permission($0)) },
                                                     uniquingKeysWith: { a, _ in a }),
-                            maxChangesPerTurn: permissions.maxChangesPerTurn,
+                            maxChangesPerTurn: maxChanges,
                             turn: ConversationMemory.shared.id, events: { events.yield(.gate($0)) })
         // Applies events in order on the main actor, until this turn is cancelled. Returns the calls made.
         let consumer = Task { () -> [String] in
@@ -282,7 +364,7 @@ final class TurnRunner {
         let toolLines = OSAllocatedUnfairLock<[String]>(initialState: [])
         let result = try await CodeMode.run(
             CodeModeRequest(request: request, baseSystem: basePrompt(), tools: shortlist.tools, effort: record.effort,
-                            now: .now, timeZone: .current),
+                            now: .now, timeZone: .current, mustTryTools: isStep),
             call: { name, input in
                 let output = await gate.call(name, inputJSON: input)
                 BrainEvents.note("tool \(name)(\(input.prefix(400))) → \(output.prefix(400))")
@@ -310,14 +392,15 @@ final class TurnRunner {
                 events.yield(.code(event))
             })
         events.finish()
-        record.calls = await consumer.value
-        record.toolLines = toolLines.withLock { $0 }
-        let used = Set(record.toolLines.compactMap { $0.split(separator: "(", maxSplits: 1).first.map(String.init) })
-        record.families = Array(Set(shortlist.tools.filter { used.contains($0.name) }.map(\.family))).sorted()
+        record.calls += await consumer.value
+        let lines = toolLines.withLock { $0 }
+        record.toolLines += lines
+        let used = Set(lines.compactMap { $0.split(separator: "(", maxSplits: 1).first.map(String.init) })
+        record.families = Array(Set(record.families + shortlist.tools.filter { used.contains($0.name) }.map(\.family))).sorted()
         try Task.checkCancellation()
         guard turnID == id else { throw CancellationError() }
 
-        record.rounds = result.rounds
+        record.rounds += result.rounds
         record.reply = result.reply
         if let error = result.error {
             record.error = error
@@ -332,7 +415,8 @@ final class TurnRunner {
         }
         var pending = gate.pending
         if !pending.isEmpty, Self.isConditional(request) {
-            let verdict = try await conditionVerdict(request, findings: findings.withLock { $0 })
+            // A step's condition may rest on an earlier step ("if the weather is good" after the forecast step).
+            let verdict = try await conditionVerdict(request, findings: earlierFindings + findings.withLock { $0 })
             record.condition = verdict.met ? "met" : "not met: \(verdict.why)"
             BrainEvents.note("condition \(record.condition)")
             if !verdict.met {
@@ -342,15 +426,12 @@ final class TurnRunner {
                 model.caption = Caption(speaker: .moryx, text: verdict.why.isEmpty ? Tunables.conditionNotMetLine : verdict.why)
             }
         }
-        if !pending.isEmpty {
-            model.caption = Caption(speaker: .moryx, text: Tunables.pendingLine)
-            model.cards.append(ResultCard(content: .confirm(PendingChanges.shared.add(pending))))
-        }
         if let s = firstStats.withLock({ $0 }) ?? engine.lastStats {
             record.thinkTokens = s.thinkTokens
             record.ttftMs = s.ttftMs
             record.tokensPerSecond = s.tokensPerSecond
         }
+        return pending
     }
 
     /// The enabled tools of the last tools turn's families, while it is under `ConversationMemory.carryOverSeconds` old.
@@ -388,6 +469,14 @@ final class TurnRunner {
         let first = lines.first.map { $0.uppercased() } ?? ""
         let why = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
         return (!(first.contains("FALSE") && !first.contains("TRUE")), why)
+    }
+
+    /// The request as ordered steps (`StepPlanner`), from one medium-effort 8B answer.
+    func planSteps(_ request: String) async throws -> [String] {
+        let text = try await ask(StepPlanner.system, request)
+        BrainEvents.note("steps: \(text.replacingOccurrences(of: "\n", with: " | "))")
+        let steps = StepPlanner.parse(text)
+        return steps.isEmpty ? [request] : steps
     }
 
     /// One medium-effort 8B answer, thinking removed.

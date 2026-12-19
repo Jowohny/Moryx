@@ -44,11 +44,15 @@ final class ConversationMemory {
 
     func record(_ turn: MemoryTurn) { turns.append(turn) }
 
-    /// Tags the newest turn with its confirm card's outcome.
+    /// Tags the turns waiting on the confirm card (a multi-step request's steps), else the newest turn.
     func setOutcome(_ outcome: String) {
         guard !turns.isEmpty else { return }
-        turns[turns.count - 1].outcome = outcome
+        let waiting = turns.indices.filter { turns[$0].outcome == Self.waiting }
+        for i in waiting.isEmpty ? [turns.count - 1] : waiting { turns[i].outcome = outcome }
     }
+
+    /// The outcome of a step whose changes wait on the turn's confirm card.
+    nonisolated static let waiting = "waiting for the confirm card"
 
     /// A confirmed change's result (it carries the new item's id, which the pending call didn't have).
     func addResult(change: String, output: String) {

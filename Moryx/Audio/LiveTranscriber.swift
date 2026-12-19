@@ -8,7 +8,7 @@ nonisolated enum TranscriberTunables {
     /// Show words before they're final (they may correct themselves as more audio arrives).
     static let showVolatileResults = true
     /// No new words for this long ends your turn and sends it to Moryx.
-    static let pauseSeconds: Double = 1
+    static let pauseSeconds: Double = 3
 }
 
 /// On-device speech-to-text (SpeechAnalyzer). Runs while the mic runs, writes what you say into
