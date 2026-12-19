@@ -1,4 +1,5 @@
 #include <cmath>
+#include <algorithm>
 // Greedy decoding on llama.cpp (tag b13024), built on its common/ helpers.
 #include "moryx_llama.h"
 
@@ -124,9 +125,15 @@ extern "C" int mx_generate_chat(mx_engine *e, const char **roles, const char **c
         if (stats.n_gen >= max_tokens) stop = true;
     };
 
+    // The prompt goes in n_batch-sized chunks: one batch holds at most n_batch tokens, and a longer prompt
+    // aborted in common_batch::get_sub_batch (conversation memory pushed long chats past 2048, 2026-12-18).
     common_batch batch(ctx);
     for (size_t i = 0; i < inp.size(); ++i) batch.add(inp[i], (llama_pos) i, seq, i + 1 == inp.size());
-    if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) return -3;
+    const int32_t n_batch = (int32_t) llama_n_batch(ctx);
+    for (int32_t off = 0; off < batch.size(); off += n_batch) {
+        const int32_t n = std::min(n_batch, batch.size() - off);
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get_sub_batch(off, n)) != 0) return -3;
+    }
     llama_pos n_past = (llama_pos) inp.size();
     // Reasoning cap: count tokens inside <think>…</think>; at the budget, feed a closing line plus "</think>" as if
     // the model wrote it. A bare "</think>" cut mid-thought made the model stop with no answer (2026-12-10).
